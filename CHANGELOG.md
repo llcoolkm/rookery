@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1
+
+- Browse Conversations in a chat view with an online session rail, quoted
+  replies, delivery states and six bundled avatar themes.
+- Search session names and retained message text with Unicode case folding.
+  Unread badges count unread messages awaiting delivery.
+- The node rename procedure now includes a preflight check for queued mail.
+
 ## 0.4.0
 
 - Send to the visible session name, optionally scoped by node and provider, or
