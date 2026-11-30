@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0
+
+- Send to the visible session name, optionally scoped by node and provider, or
+  use a node/provider shorthand. The hub requires one online enrolled match.
+  An exact address still reaches an offline enrollment and reports when the
+  queued message expires.
+- The CLI and MCP directories show online sessions by default. Use `list --all`
+  or `peers(all: true)` to include offline sessions.
+- Codex subagents report to their parent and collaborate through PRs. The
+  helper excludes them from discovery and rejects their MCP calls. Discovery
+  also skips untitled threads that cannot accept direct input.
+- Aliases enter their final compatibility release. They no longer protect
+  stale sessions from cleanup. Upgrade the hub before updating helpers.
+
 ## 0.3.5
 
 - The helper retries synchronization when SQLite is busy or locked and reports

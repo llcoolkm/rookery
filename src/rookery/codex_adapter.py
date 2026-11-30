@@ -10,6 +10,13 @@ from typing import Any
 from pathlib import Path
 
 
+from .core import Error
+
+
+SUBAGENT_ERROR = 'Codex subagents have no Rookery identity. Report to your parent agent.'
+IDENTITY_ERROR = 'Cannot verify Codex thread identity. Reconnect to the Codex app-server.'
+
+
 class AdapterError(RuntimeError):
     pass
 
@@ -90,6 +97,25 @@ class Proxy:
         self.close()
 
 
+def is_subagent(thread):
+    source = thread.get('source')
+    return (thread.get('threadSource') == 'subagent'
+            or isinstance(source, dict) and 'subAgent' in source)
+
+
+def require_peer(thread_id):
+    """Check current app-server provenance, including previously enrolled sessions."""
+    try:
+        with Proxy() as proxy:
+            thread = proxy.call('thread/read', {'threadId': thread_id, 'includeTurns': False})['thread']
+    except (AdapterError, OSError, KeyError, TypeError):
+        raise Error(IDENTITY_ERROR) from None
+    if not isinstance(thread, dict) or thread.get('id') != thread_id:
+        raise Error(IDENTITY_ERROR)
+    if is_subagent(thread):
+        raise Error(SUBAGENT_ERROR)
+
+
 def normalize(thread: dict) -> dict:
     raw = thread.get('status', {})
     kind = raw.get('type') if isinstance(raw, dict) else None
@@ -133,8 +159,12 @@ def discover() -> list[dict]:
                 thread = proxy.call('thread/read', {'threadId': thread_id, 'includeTurns': False})['thread']
                 if thread.get('id') != thread_id:
                     raise AdapterError('Codex returned a mismatched thread identity')
-                if thread.get('status', {}).get('type') != 'notLoaded':
-                    sessions.append(normalize(thread))
+                if thread.get('status', {}).get('type') == 'notLoaded':
+                    continue
+                if is_subagent(thread) or (not (thread.get('name') or '').strip()
+                                           and thread.get('canAcceptDirectInput') is False):
+                    continue
+                sessions.append(normalize(thread))
             cursor = result.get('nextCursor')
             if not cursor:
                 return sessions
@@ -153,6 +183,8 @@ def submit(session: dict, text: str) -> dict:
     try:
         with Proxy() as proxy:
             thread = proxy.call('thread/read', {'threadId': session_id, 'includeTurns': False})['thread']
+        if is_subagent(thread):
+            return {'status': 'held', 'detail': SUBAGENT_ERROR}
         current = normalize(thread)
         if current['id'] != session_id or current['status'] != 'idle':
             return {'status': 'held', 'detail': 'Codex recipient is not confirmed idle; no submission attempted'}

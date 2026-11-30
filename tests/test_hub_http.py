@@ -111,9 +111,9 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await viewer(path, query=b'status=bogus'))[0], 400)
         first = str(uuid.uuid4())
         second = str(uuid.uuid4())
-        for node, provider, sid, alias in [('server', 'codex', first, 'reviewer'), ('laptop', 'claude', second, 'worker')]:
-            self.hub.call(node, 'publish', {'sessions': [{'id': sid, 'provider': provider, 'status': 'idle'}]})
-            self.hub.call(node, 'enroll', {'target': f'{node}/{provider}:{sid}', 'alias': alias})
+        for node, provider, sid, name in [('server', 'codex', first, 'reviewer'), ('laptop', 'claude', second, 'worker')]:
+            self.hub.call(node, 'publish', {'sessions': [{'id': sid, 'provider': provider, 'status': 'idle', 'name': name}]})
+            self.hub.call(node, 'enroll', {'target': f'{node}/{provider}:{sid}', 'alias': 'legacy-name'})
         sender, recipient = f'server/codex:{first}', f'laptop/claude:{second}'
         ask_id, reply_id = str(uuid.uuid4()), str(uuid.uuid4())
         self.hub.call('server', 'send', {'actor': sender, 'to': recipient, 'body': 'Private ask', 'id': ask_id})

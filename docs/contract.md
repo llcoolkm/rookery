@@ -107,15 +107,15 @@ universally rejected; do not invent stricter hub behavior.
 | Operation | Data | Result and rules | Source |
 | --- | --- | --- | --- |
 | `publish` | `sessions:[{provider,id,status,name?,pid?,delivery?,admission?,waiting_for?,tmux?,cwd?}]`; helper also sends sanitized `errors` | `{published:N,refused?:N,invalid_metadata?:N}`. Status is idle/busy/waiting/unknown; positive PID ≤2^31−1; delivery polling/attached when recognized; admission idle/busy/none. Invalid admission fails atomically. Invalid optional display values are dropped and counted. Publication replaces live presence for the node, never enrolls new sessions; an enrolled resumed UUID with changed PID is repinned. New-session quota refusals preserve existing sessions and heartbeat. | `src/rookery/hub.py`, `src/rookery/daemon.py` |
-| `enroll` | `target`, `alias?` | `{enrolled:ADDRESS,alias:STRING_OR_NULL}`. Owned discovered live session, fresh within 60s. Alias matches `[a-z][a-z0-9_-]{0,63}`, unique within node; omitted alias preserves old value. | `src/rookery/hub.py:38`, `src/rookery/hub.py:511` |
-| `disable` | `target` | `{disabled:ADDRESS,alias:STRING_OR_NULL}`. Clears enrollment, preserves alias/history. Target resolved within owner node. | `src/rookery/hub.py:511` |
-| `clear-alias` | exact owned `target` | `{target:ADDRESS,cleared_alias:STRING_OR_NULL}`. Works offline/disabled; aliases are not accepted as selectors here. | `src/rookery/hub.py:500` |
-| `list` | `{}` | `{sessions:[SESSION...]}`. Own discovered sessions plus all enrolled peers, sorted node/key. Adds enrolled, online, alias; offline status unknown; enrolled rows include enrollment_current and optional delivery_blocker. Working directories are returned only for the caller's node. | `src/rookery/hub.py` |
+| `enroll` | `target`, `alias?` | `{enrolled:ADDRESS,alias:STRING_OR_NULL}`. Owned discovered live session, fresh within 60s. During 0.4.0, an optional legacy alias matches `[a-z][a-z0-9_-]{0,63}` and is unique within the node. Assigning one returns a deprecation warning. | `src/rookery/hub.py:38`, `src/rookery/hub.py:511` |
+| `disable` | `target` | `{disabled:ADDRESS,alias:STRING_OR_NULL}`. Clears enrollment and preserves history. Target resolved within owner node. | `src/rookery/hub.py:511` |
+| `clear-alias` | exact owned `target` | `{target:ADDRESS,cleared_alias:STRING_OR_NULL,warning:STRING}`. Works offline/disabled; aliases are not accepted as selectors here. | `src/rookery/hub.py:500` |
+| `list` | `{}` | `{sessions:[SESSION...]}`. Own discovered sessions plus all enrolled peers, sorted node/key. Includes enrolled and online flags and a null legacy alias field; offline status unknown; enrolled rows include enrollment_current and optional delivery_blocker. Working directories are returned only for the caller's node. | `src/rookery/hub.py` |
 | `status` | `limit?`, `after?` | `{messages:[MESSAGE...],next_after:INTEGER_OR_NULL}`. Node's sent or received messages in sequence order, including retained bodies. Local CLI and MCP status instead read local helper health or a cached message. | `src/rookery/hub.py` |
 | `inbox` | `actor`, `limit?`, `after?` | Same page shape, restricted to owned recipient; does not itself mark read. | `src/rookery/hub.py:531` |
 | `bootstrap` | `limit?`, `after?`, `cursor?` | Message page plus `sessions` and `cursor`. Capture first-page high-water cursor and pass unchanged on later pages. Commit that cursor only after all pages persist. | `src/rookery/hub.py:531`, `src/rookery/daemon.py:149` |
 | `sync` | `cursor?`, `limit?`, `wait?` | `{events:[{seq,type,data}],cursor,more,reset_required}`. Events are message snapshots or directory `{changed:true}` notices. Only node audience or broadcast events. Below retention floor returns empty events, high-water cursor and reset_required true; above high water fails. With more true advance to last returned event; otherwise advance to high water. | `src/rookery/hub.py:547`, `src/rookery/hub.py:932` |
-| `send` | `actor,to,body,id,kind?="ask",ttl?=43200,expires?` | MESSAGE. Resolve full address or alias; bare alias must uniquely identify an enrolled session globally, `node/alias` scopes it. Sender and recipient enrolled; no self-message. kind ask/inform; direct reply kind forbidden. | `src/rookery/hub.py:324`, `src/rookery/hub.py:560` |
+| `send` | `actor,to,provider?,body,id,kind?="ask",ttl?=43200,expires?` | MESSAGE. An exact key addresses an enrolled session even offline. Otherwise `[node/]name` or `node/provider` requires one online enrolled match after the optional provider filter. Zero or multiple matches fail without creating mail. Name resolution occurs when the hub admits the request. A local spool receipt (`queued_local`) means resolution is still pending. Legacy alias lookup warns on use. Sender and recipient enrolled; no self-message. kind ask/inform; direct reply kind forbidden. | `src/rookery/hub.py:324`, `src/rookery/hub.py:560` |
 | `reply` | `actor,message_id,body,id,ttl?=43200,expires?` | MESSAGE addressed back to parent's sender. Only original recipient may answer. Local Client supplies 86400 TTL by default. Reply to ask makes kind reply and marks parent replied/reply_id; reply to reply makes one follow-up ask, preserves conversation, sets parent followup_id. | `src/rookery/hub.py:560`, `src/rookery/hub.py:589`, `src/rookery/client.py:66`, `src/rookery/client.py:153` |
 | `read` | `actor,message_ids:[UUID...]` | `{message_ids:[DEDUPLICATED_IDS],read:true}`. Enrolled exact recipient; 1–100 IDs; validates whole batch before applying. Sets first read_at unless cancelled; pending becomes read. Other statuses preserved. | `src/rookery/hub.py:617` |
 | `received` | `message_id` | `{message_id,status,received_by_host}`. Recipient node only; sets received_by_host and received_at, independently of model receipt. | `src/rookery/hub.py:638` |
@@ -144,6 +144,8 @@ peers, and include `cwd` only for the caller's own node.
 
 MESSAGE contains `v:1,id,sender,recipient,body,kind,in_reply_to,ttl,
 requested_expires,created,expires,conversation,hops,status,received_by_host,updated`.
+Send and reply results also carry `recipient_state` (online/offline) and a
+`warning` when mail waits for an offline recipient, including its UTC expiry.
 Root in_reply_to and absent requested expiry are null; root conversation equals
 id and hops is zero. Expiry is min(requested absolute expiry, now + TTL), or now
 + TTL when omitted; supplied expiry must be finite and in the future. Optional
@@ -202,7 +204,9 @@ message snapshots to their node audience during the event window.
 Retained bodies in the live database and WAL count toward `--max-bytes`
 admission. Existing snapshots can hold earlier copies and require
 separate disk space. Events and request caches have seven-day retention;
-enrollment and aliases are never pruned as stale. Local Python pruning removes
+sessions unseen for seven days are pruned unless explicitly disabled. The
+0.4.0 migration clears canonical aliases and preserves a compatibility lookup
+for this release. The lookup is removed with its session. Local Python pruning removes
 old submitted/acknowledged/replied/expired/cancelled/failed messages after seven
 days, reported attempts after 30 days, results after seven days; uncertain local
 messages are deliberately excluded from that deletion list.
@@ -256,9 +260,13 @@ over host discovery, but live attached endpoints win over polling.
 `src/rookery/daemon.py:126`.)
 
 Codex discovery uses loaded-thread listing plus thread/read, not persisted history;
-active with flags means waiting, active without flags busy, idle/systemError with
+discovery omits every Codex subagent and every untitled thread with explicit
+`canAcceptDirectInput: false`. A missing capability is treated as unknown.
+Codex subagents coordinate through PRs and report to their parent session.
+MCP refuses a subagent caller even if an earlier helper enrolled its UUID.
+Active with flags means waiting, active without flags busy, idle/systemError with
 canAcceptDirectInput true idle, otherwise unknown. Submission rechecks exact UUID
-and idle, then queues once. Python 0.3.x still invokes `codex queue` until the
+and idle, then queues once. The Python helper invokes `codex queue` until the
 Go helper replaces it: timeout or nonzero queue exit is uncertain, successful
 queue acceptance is submitted. Go phase 2c uses the authenticated control-socket
 RPC defined below, without command execution on any OS. Claude discovery uses live `claude agents --json`
@@ -350,8 +358,8 @@ names, but accept unlisted `rookery_` prefixed legacy aliases.
 
 | Tool | Properties | Required | Source |
 | --- | --- | --- | --- |
-| peers | none | none | `src/rookery/mcp.py:49` |
-| send | to:string, body:string, kind:string enum ask/inform default ask, ttl:integer 1–86400 default 43200, verbose:boolean | to,body | `src/rookery/mcp.py:50` |
+| peers | all:boolean (default false) | none | `src/rookery/mcp.py:49` |
+| send | to:string, provider:string, body:string, kind:string enum ask/inform default ask, ttl:integer 1–86400 default 43200, verbose:boolean | to,body | `src/rookery/mcp.py:50` |
 | reply | message_id:string, body:string, verbose:boolean | message_id,body | `src/rookery/mcp.py:56` |
 | inbox | limit:integer 1–100 default 20, peek:boolean, include_read:boolean | none | `src/rookery/mcp.py:58` |
 | status | message_id:string, verbose:boolean | none | `src/rookery/mcp.py:62` |
@@ -373,11 +381,12 @@ forms MUST preserve these rules:
   changes durable read behavior; peek is separately forwarded.
   (`src/rookery/mcp.py:98`, `src/rookery/mcp.py:225`;
   `tests/test_inbox_read.py:139`.)
-- peers returns only enrolled dictionary rows, as
-  `{sessions:[{key,status,name?,alias?,online?:false}],stale:BOOL}`.
-  Suppress name if equal to the UUID portion of key; missing status is unknown,
-  offline always unknown; missing stale defaults true. (`src/rookery/mcp.py:115`,
-  `src/rookery/mcp.py:219`; `tests/test_mcp.py:292`.)
+- peers defaults to online enrolled sessions. With `all: true` it includes
+  offline enrolled sessions. Each entry carries `display` (visible name ·
+  node/provider · first eight UUID characters), canonical `key` and `status`.
+  Offline entries also carry `online: false` and have status `unknown`. The
+  top-level `stale` flag describes directory freshness. CLI `list --all`
+  likewise includes offline sessions and retains full directory metadata.
 - status(message_id) omits nulls and body/sender/recipient/expires; verbose returns
   original Client result. Health status preserves all fields including nulls,
   adds bound caller identity, and never uses message compaction.
@@ -385,7 +394,7 @@ forms MUST preserve these rules:
   `tests/test_mcp.py:272`.)
 
 Client compaction before MCP retains only id,request_id,sender,recipient,kind,
-body,status,received_by_host,read_at,detail,reply_id,in_reply_to,followup_id,expires.
+body,status,received_by_host,read_at,detail,reply_id,in_reply_to,followup_id,expires,expired_while,recipient_state,warning.
 Unknown local message status is `{id,status:"unknown_local"}`; absent helper
 health is `{running:false,connected:false,detail:"helper has not started"}`.
 (`src/rookery/client.py:145`, `src/rookery/client.py:184`.)
@@ -434,7 +443,7 @@ That Python gap is documented, not compatibility behavior to reproduce.
 | Unexpected hub failure | HTTP 500; `hub operation failed` | `src/rookery/hub.py:957` |
 | UUID malformed / noncanonical | `ID must be a UUID` / `ID must be a canonical UUID` | `src/rookery/common.py:23` |
 | Wrong node | `actor or target belongs to another node` | `src/rookery/common.py:47` |
-| Not enrolled / ambiguous alias | `session is not enrolled` / `alias must identify exactly one enrolled session` | `src/rookery/hub.py:317`, `src/rookery/hub.py:324` |
+| Unmatched / ambiguous name | No online match, or an ambiguity error with candidate names, node/provider, short IDs and working directory where visible | `src/rookery/hub.py:317`, `src/rookery/hub.py:324` |
 | Invalid ID lifetime | `request ID is expired or from a future clock; reconcile before creating a new request` | `src/rookery/hub.py:389` |
 | Legacy lifetime ended | `legacy request grace period ended; upgrade the client and reconcile queued requests` | `src/rookery/hub.py:393` |
 | Rebound request/message | `request ID already used for different content` / `message ID already used for different content or target` | `src/rookery/hub.py:394`, `src/rookery/hub.py:580` |

@@ -230,13 +230,113 @@ class HubTests(unittest.TestCase):
         first = self.hub.call('server', 'send', data)
         self.assertEqual(first['recipient'], self.bk)
         self.assertEqual(self.hub.call('server', 'send', data), first)
-        self.assertEqual(self.send(id=mid, body='Nonce'), first)
+        self.assertIn('deprecated', first['warning'])
+        self.assertEqual(self.send(id=mid, body='Nonce'), {k: v for k, v in first.items() if k != 'warning'})
         for changes in ({'body': 'Other'}, {'ttl': 1}, {'kind': 'inform'}, {'to': self.ak}):
             with self.subTest(changes=changes), self.assertRaises(Error):
                 self.send(id=mid, body='Nonce', **changes) if 'body' not in changes else self.send(id=mid, **changes)
         with self.assertRaises(Error):
             self.hub.call('server', 'send', {**data, 'body': 'Changed'})
         self.assertEqual(len(self.messages()), 1)
+
+    def test_name_and_provider_resolution_use_only_fresh_online_peers(self):
+        local = {**self.b, 'id': uid(), 'provider': 'claude', 'cwd': '/local/test'}
+        remote = {**self.b, 'cwd': '/remote/private'}
+        self.hub.call('server', 'publish', {'sessions': [self.a, local]})
+        self.hub.call('laptop', 'publish', {'sessions': [remote]})
+        local_key = 'server/claude:' + local['id']
+        self.hub.call('server', 'enroll', {'target': local_key})
+        with self.assertRaisesRegex(Error, 'ambiguous') as failure:
+            self.send(to='B')
+        detail = str(failure.exception)
+        for item in ('B', 'server/claude', 'laptop/codex', local['id'][:8], remote['id'][:8], '/local/test'):
+            self.assertIn(item, detail)
+        self.assertNotIn('/remote/private', detail)
+        self.assertEqual(self.messages(), [])
+        for fields in ({'to': 'laptop/B'}, {'to': 'B', 'provider': 'codex'}, {'to': 'laptop/codex'}):
+            with self.subTest(fields=fields):
+                result = self.send(**fields)
+                self.assertEqual(result['recipient'], self.bk)
+                self.assertEqual(result['recipient_state'], 'online')
+                self.assertNotIn('warning', result)
+        with self.assertRaisesRegex(Error, 'no online session'):
+            self.send(to='server/B', provider='codex')
+        self.hub.call('laptop', 'publish', {'sessions': []})
+        self.assertEqual(self.send(to='B')['recipient'], local_key)
+        for selector in ('laptop/B', 'laptop/codex', 'laptop/worker'):
+            with self.subTest(selector=selector), self.assertRaisesRegex(Error, 'no online session'):
+                self.send(to=selector)
+        with patch('rookery.hub.time.time', return_value=time.time() + 61):
+            with self.assertRaisesRegex(Error, 'no online session'):
+                self.send(to='B')
+
+    def test_provider_shorthand_cannot_be_hijacked_by_name_or_legacy_alias(self):
+        other = {**self.b, 'provider': 'claude', 'name': 'codex', 'id': uid()}
+        other_key = 'laptop/claude:' + other['id']
+        self.hub.call('laptop', 'publish', {'sessions': [self.b, other]})
+        self.hub.call('laptop', 'enroll', {'target': other_key, 'alias': 'codex'})
+        self.assertEqual(self.send(to='laptop/codex')['recipient'], self.bk)
+        self.assertEqual(self.send(to='codex', provider='claude')['recipient'], other_key)
+        self.hub.call('laptop', 'publish', {'sessions': [other]})
+        with self.assertRaisesRegex(Error, 'no online session'):
+            self.send(to='laptop/codex')
+
+    def test_name_retry_stays_bound_after_reassignment_and_disconnect(self):
+        mid = uid()
+        original = self.send(to='B', id=mid)
+        replacement = {**self.b, 'id': uid()}
+        key = 'laptop/codex:' + replacement['id']
+        self.hub.call('laptop', 'publish', {'sessions': [replacement]})
+        self.hub.call('laptop', 'enroll', {'target': key})
+        repeated = self.send(to='B', id=mid)
+        self.assertEqual(repeated['recipient'], original['recipient'])
+        self.assertEqual(repeated['recipient_state'], 'offline')
+        self.assertEqual(self.send(to='B')['recipient'], key)
+        with self.assertRaisesRegex(Error, 'different content or target'):
+            self.send(to='B', id=mid, body='different')
+        with self.assertRaisesRegex(Error, 'different content or target'):
+            self.send(to=key, id=mid)
+
+    def test_exact_address_queues_offline_and_reply_warns_until_expiry(self):
+        self.hub.call('laptop', 'publish', {'sessions': []})
+        request_id, mid = new_request_id(), uid()
+        message = self.send(id=mid, _request_id=request_id)
+        self.assertEqual(message['recipient_state'], 'offline')
+        expiry = time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime(message['expires']))
+        self.assertIn('mail waits until ' + expiry, message['warning'])
+        self.hub.call('server', 'publish', {'sessions': []})
+        self.hub.call('laptop', 'publish', {'sessions': [self.b]})
+        replayed = self.send(id=mid, _request_id=request_id)
+        self.assertEqual(replayed['recipient_state'], 'online')
+        self.assertNotIn('warning', replayed)
+        reply = self.hub.call('laptop', 'reply', {'actor': self.bk, 'message_id': message['id'],
+                                                  'body': 'reply', 'id': uid()})
+        self.assertEqual(reply['recipient'], self.ak)
+        self.assertEqual(reply['recipient_state'], 'offline')
+        self.assertIn('mail waits until', reply['warning'])
+
+    def test_migration_clears_canonical_alias_preserves_transition_and_prioritizes_names(self):
+        self.hub.close()
+        with sqlite3.connect(self.path) as db:
+            db.execute('DROP TABLE legacy_aliases')
+            db.execute("DELETE FROM metadata WHERE key='aliases_retired'")
+            db.execute("UPDATE sessions SET alias='old-alias' WHERE key=?", (self.bk,))
+        self.hub = Hub(self.path)
+        self.assertEqual(self.send(to='old-alias')['recipient'], self.bk)
+        self.assertIn('deprecated', self.send(to='old-alias')['warning'])
+        self.assertTrue(all(s['alias'] is None for s in self.hub.call('server', 'list')['sessions']))
+        self.hub.close()
+        self.hub = Hub(self.path)
+        self.assertEqual(self.send(to='old-alias')['recipient'], self.bk)
+        named = {**self.b, 'id': uid(), 'name': 'old-alias'}
+        key = 'laptop/codex:' + named['id']
+        self.hub.call('laptop', 'publish', {'sessions': [self.b, named]})
+        self.hub.call('laptop', 'enroll', {'target': key})
+        result = self.send(to='old-alias')
+        self.assertEqual(result['recipient'], key)
+        self.assertNotIn('warning', result)
+        with self.assertRaisesRegex(Error, 'ambiguous'):
+            self.send(to='laptop/codex')
 
     def test_node_isolation_and_enrollment_required(self):
         message = self.send()
@@ -260,7 +360,9 @@ class HubTests(unittest.TestCase):
             self.hub.call('laptop', 'enroll', {'target': replacement_key, 'alias': 'worker'})
         request = {'target': self.bk, '_request_id': uid()}
         result = self.hub.call('laptop', 'clear-alias', request)
-        self.assertEqual(result, {'target': self.bk, 'cleared_alias': 'worker'})
+        self.assertEqual(result['target'], self.bk)
+        self.assertEqual(result['cleared_alias'], 'worker')
+        self.assertIn('deprecated', result['warning'])
         self.assertEqual(self.hub.call('laptop', 'clear-alias', request), result)
         old = next(s for s in self.hub.call('laptop', 'list')['sessions'] if s['key'] == self.bk)
         self.assertFalse(old['enrolled'])
@@ -289,7 +391,7 @@ class HubTests(unittest.TestCase):
         self.assertTrue(row['online'])
         self.assertTrue(row['enrollment_current'])
         self.assertNotIn('delivery_blocker', row)
-        self.assertEqual(row['alias'], 'worker')
+        self.assertIsNone(row['alias'])
         self.assertIsNotNone(self.hub.call('laptop', 'claim', {'message_id': message['id']})['delivery'])
 
     def test_publish_never_enrolls_a_disabled_session(self):
@@ -503,7 +605,7 @@ class HubTests(unittest.TestCase):
         with self.assertRaisesRegex(Error, r'recipient laptop/codex:.* is disabled; check peers'):
             self.send()
 
-    def test_disable_is_recorded_and_stale_unaliased_sessions_are_forgotten(self):
+    def test_disable_is_recorded_and_stale_sessions_are_forgotten(self):
         c = dict(provider='claude', id=uid(), name='C', status='idle', pid=303)
         ck = 'server/claude:' + c['id']
         d = dict(provider='claude', id=uid(), name='D', status='idle', pid=404)
@@ -520,7 +622,7 @@ class HubTests(unittest.TestCase):
             self.hub.call('laptop', 'publish', {'sessions': [self.b]})
             listed = {s['key'] for s in self.hub.call('server', 'list')['sessions']}
         self.assertNotIn(ck, listed)           # enrolled, no alias, unseen for a week
-        self.assertIn(self.ak, listed)         # aliased: kept
+        self.assertNotIn(self.ak, listed)      # legacy alias does not pin a stale session
         self.assertIn(dk, listed)              # disabled on purpose: kept
 
     def test_expiry_records_recipient_state_and_last_hold(self):
@@ -553,7 +655,10 @@ class HubTests(unittest.TestCase):
         disabled = self.hub.call('server', 'disable', data)
         self.assertEqual(self.hub.call('server', 'disable', data), disabled)
         self.hub.call('server', 'enroll', {'target': self.ak})
-        with patch('rookery.hub.time.time', return_value=time.time() + REQUEST_WINDOW + 1):
+        now = time.time()
+        with patch('rookery.hub.time.time', return_value=now + REQUEST_WINDOW - 60):
+            self.hub.call('server', 'publish', {'sessions': [self.a]})
+        with patch('rookery.hub.time.time', return_value=now + REQUEST_WINDOW + 1):
             self.hub.maintain()
             with closing(sqlite3.connect(self.path)) as db:
                 self.assertEqual(db.execute('SELECT COUNT(*) FROM requests').fetchone()[0], 0)
@@ -609,6 +714,8 @@ class HubTests(unittest.TestCase):
         self.hub.call('server', 'disable', data)
         self.hub.call('server', 'enroll', {'target': self.ak})
         expires = request_created(data['_request_id']) + REQUEST_WINDOW
+        with patch('rookery.hub.time.time', return_value=expires - 60):
+            self.hub.call('server', 'publish', {'sessions': [self.a]})
         with patch('rookery.hub.time.time', return_value=expires + 1):
             self.hub.maintain()
         with self.assertRaisesRegex(Error, 'expired'):
@@ -628,7 +735,7 @@ class HubTests(unittest.TestCase):
                 self.hub.call('laptop', 'enroll', {'target': self.bk, '_request_id': new_request_id()})
             self.assertEqual(self.hub.call('laptop', 'ack', {'actor': self.bk, 'message_id': message['id'], '_request_id': new_request_id()})['status'], 'acknowledged')
 
-    def test_session_quota_and_pruning_preserve_enrollments_and_aliases(self):
+    def test_session_quota_protects_active_sessions_and_retention_preserves_disables(self):
         unowned = {**self.a, 'id': uid()}
         with patch('rookery.hub.MAX_SESSIONS_PER_NODE', 2):
             self.hub.call('server', 'publish', {'sessions': [self.a, unowned]})
@@ -638,8 +745,8 @@ class HubTests(unittest.TestCase):
         with patch('rookery.hub.time.time', return_value=time.time() + RETENTION + 1):
             self.hub.maintain()
         with closing(sqlite3.connect(self.path)) as db:
-            rows = dict(db.execute('SELECT key,alias FROM sessions'))
-        self.assertEqual(rows, {self.ak: 'reviewer', self.bk: 'worker'})
+            self.assertEqual(db.execute('SELECT key FROM sessions').fetchall(), [(self.bk,)])
+            self.assertEqual(dict(db.execute('SELECT key,alias FROM legacy_aliases')), {self.bk: 'worker'})
 
     def test_new_session_byte_refusal_keeps_existing_node_published(self):
         # Admission headroom is exhausted while completion reserve still fits

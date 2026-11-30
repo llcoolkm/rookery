@@ -232,7 +232,7 @@ func TestMCPParity(t *testing.T) {
 	// the server transformation independently against the same Client snapshots.
 	for _, c := range v.MCP {
 		switch c.Name {
-		case "send_verbose", "message_status_verbose", "inbox_include_read":
+		case "send_verbose", "send_offline_verbose", "message_status_verbose", "inbox_include_read":
 			var response struct {
 				Result struct{ Content []struct{ Text string } }
 			}
@@ -313,9 +313,9 @@ func (b *vectorBackend) Identity(context.Context) (string, error) {
 }
 func (b *vectorBackend) Invoke(ctx context.Context, op string, args map[string]any) (any, error) {
 	switch b.current {
-	case "peers", "peers_stale":
+	case "peers", "peers_stale", "peers_all":
 		stale := b.current == "peers_stale"
-		first := map[string]any{"key": "alpha/claude:00000000-0000-4000-8000-000000000001", "status": "idle", "enrolled": true, "name": "Alpha", "alias": "alpha"}
+		first := map[string]any{"key": "alpha/claude:00000000-0000-4000-8000-000000000001", "status": "idle", "online": true, "enrolled": true, "name": "Alpha", "alias": "alpha"}
 		if stale {
 			first["status"] = "unknown"
 			first["online"] = false
@@ -323,6 +323,10 @@ func (b *vectorBackend) Invoke(ctx context.Context, op string, args map[string]a
 		return map[string]any{"sessions": []any{first, map[string]any{"key": "beta/codex:00000000-0000-4000-8000-000000000002", "status": "busy", "enrolled": true, "online": false}, map[string]any{"key": "unlisted", "enrolled": false}}, "stale": stale}, nil
 	case "peers_missing":
 		return map[string]any{"sessions": []any{}, "detail": "helper has not connected yet"}, nil
+	case "send_offline":
+		return b.values["send_offline_verbose"], nil
+	case "send_offline_verbose":
+		return b.values[b.current], nil
 	case "send_compact", "send_verbose":
 		return b.values["send_verbose"], nil
 	case "send_queued":
@@ -338,7 +342,7 @@ func (b *vectorBackend) Invoke(ctx context.Context, op string, args map[string]a
 			id = "00000000-0000-4000-8000-000000000012"
 			parent = "00000000-0000-4000-8000-000000000011"
 		}
-		return map[string]any{"id": id, "recipient": recipient, "kind": kind, "body": "body omitted", "sender": "sender omitted", "status": "pending", "received_by_host": false, "in_reply_to": parent}, nil
+		return map[string]any{"id": id, "recipient": recipient, "kind": kind, "body": "body omitted", "sender": "sender omitted", "status": "pending", "received_by_host": false, "in_reply_to": parent, "recipient_state": "online"}, nil
 	case "inbox_compact", "inbox_include_read", "inbox_peek":
 		return b.values["inbox_include_read"], nil
 	case "health_missing":

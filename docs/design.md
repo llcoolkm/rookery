@@ -23,7 +23,7 @@ This keeps sandboxed agents working without network or socket access. A
 process-lifetime lock allows one helper per state directory.
 
 **The hub** (`rookery hub serve`) is the single authority for messages,
-enrollments and aliases. Helpers authenticate with per-node bearer tokens, whose
+enrollments and online name resolution. Helpers authenticate with per-node bearer tokens, whose
 SHA-256 hashes the hub keeps in a file. It stores everything in one SQLite
 database in WAL mode with a size budget, serves the API and a separate private
 observability listener, and takes periodic consistent snapshots.

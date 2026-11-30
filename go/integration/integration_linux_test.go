@@ -232,7 +232,7 @@ func TestPythonGoHelpers(t *testing.T) {
 	cycle()
 
 	t.Run("cross_delivery_and_read_receipts", func(t *testing.T) {
-		sent := invoke(t, ctx, client, "send", map[string]any{"to": "beta", "body": "Go to Python: åäö", "kind": "ask"})
+		sent := invoke(t, ctx, client, "send", map[string]any{"to": "synthetic polling peer", "provider": "codex", "body": "Go to Python: åäö", "kind": "ask"})
 		id := pending(t, sent)
 		cycle()
 		rows := python.invoke(t, "inbox", map[string]any{"peek": true}).([]any)
@@ -278,7 +278,7 @@ func TestPythonGoHelpers(t *testing.T) {
 		if status["status"] != "acknowledged" || status["read_at"] == nil {
 			t.Fatal("Go read/ack receipt missing at Python sender")
 		}
-		reverseID := pending(t, python.invoke(t, "send", map[string]any{"to": "alpha", "body": "Python to Go", "kind": "inform"}))
+		reverseID := pending(t, python.invoke(t, "send", map[string]any{"to": "alpha/synthetic polling peer", "body": "Python to Go", "kind": "inform"}))
 		cycle()
 		assertInbox(t, invokeInbox(t, ctx, client), reverseID, "Python to Go")
 	})

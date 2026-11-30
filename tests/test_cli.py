@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import types
 import unittest
 import uuid
@@ -52,6 +53,40 @@ class CliTests(unittest.TestCase):
                 self.assertIn("rookery configure", error)
                 self.assertNotIn("Traceback", error)
         self.assertFalse((Path(self.state) / "ledger.jsonl").exists())
+
+    def test_list_shows_online_names_and_all_includes_offline(self):
+        from rookery.client import configure
+        configure(self.state, "server", "https://hub.example", "x" * 40)
+        key = 'server/codex:00000000-0000-4000-8000-000000000001'
+        directory = {'updated': time.time(), 'sessions': [
+            {'key': key, 'name': 'Review', 'online': True},
+            {'key': key[:-1] + '2', 'name': 'Build', 'online': False},
+        ]}
+        (Path(self.state) / 'directory.json').write_text(json.dumps(directory))
+        self.assertEqual([row['display'] for row in self.invoke('list')['sessions']],
+                         ['Review · server/codex · 00000000'])
+        self.assertEqual([row['name'] for row in self.invoke('list', '--all')['sessions']], ['Review', 'Build'])
+
+    def test_alias_commands_warn_even_when_helper_queues_request(self):
+        client = Mock(config={'node': 'server'})
+        client.enroll.return_value = client.request.return_value = {'status': 'queued_local'}
+        target = 'codex:00000000-0000-4000-8000-000000000001'
+        with patch('rookery.client.Client', return_value=client):
+            for command in (['enroll', target, '--alias', 'old'], ['clear-alias', target]):
+                with self.subTest(command=command), contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    result = cli.unified_run(cli.parser().parse_args(command), self.state)
+                    self.assertEqual(result['status'], 'queued_local')
+                    self.assertIn('deprecated', stderr.getvalue())
+
+    def test_provider_filter_and_offline_warning_survive_cli(self):
+        from rookery.client import configure
+        configure(self.state, "server", "https://hub.example", "x" * 40)
+        actor = 'codex:00000000-0000-4000-8000-000000000001'
+        warning = 'mail waits until 2026-12-01T12:00:00Z'
+        with patch('rookery.client.Client.request', return_value={'recipient_state': 'offline', 'warning': warning}) as request:
+            result = self.invoke('send', '--to', 'server/' + actor, '--provider', 'codex', '--body', 'Work', actor=actor)
+        self.assertEqual(request.call_args.args[1]['provider'], 'codex')
+        self.assertEqual(result, {'recipient_state': 'offline', 'warning': warning})
 
     def test_sessions_table_uses_peers_and_watches_until_interrupted(self):
         client = Mock()

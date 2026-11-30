@@ -58,7 +58,8 @@
         "ok": true,
         "result": {
           "alias": "alpha",
-          "enrolled": "alpha/claude:00000000-0000-4000-8000-000000000001"
+          "enrolled": "alpha/claude:00000000-0000-4000-8000-000000000001",
+          "warning": "Aliases are deprecated; use the visible session name or exact address."
         }
       }
     },
@@ -105,7 +106,8 @@
         "ok": true,
         "result": {
           "alias": "beta",
-          "enrolled": "beta/codex:00000000-0000-4000-8000-000000000002"
+          "enrolled": "beta/codex:00000000-0000-4000-8000-000000000002",
+          "warning": "Aliases are deprecated; use the visible session name or exact address."
         }
       }
     },
@@ -123,7 +125,7 @@
         "result": {
           "sessions": [
             {
-              "alias": "alpha",
+              "alias": null,
               "cwd": "/fixture/alpha",
               "enrolled": true,
               "enrollment_current": true,
@@ -138,7 +140,7 @@
               "status_since": 1800000000.0
             },
             {
-              "alias": "beta",
+              "alias": null,
               "enrolled": true,
               "enrollment_current": true,
               "id": "00000000-0000-4000-8000-000000000002",
@@ -169,7 +171,7 @@
         "result": {
           "sessions": [
             {
-              "alias": "alpha",
+              "alias": null,
               "enrolled": true,
               "enrollment_current": true,
               "id": "00000000-0000-4000-8000-000000000001",
@@ -183,7 +185,7 @@
               "status_since": 1800000000.0
             },
             {
-              "alias": "beta",
+              "alias": null,
               "cwd": "/fixture/beta",
               "enrolled": true,
               "enrollment_current": true,
@@ -231,6 +233,7 @@
           "kind": "ask",
           "received_by_host": false,
           "recipient": "beta/codex:00000000-0000-4000-8000-000000000002",
+          "recipient_state": "online",
           "requested_expires": 1800003600.0,
           "sender": "alpha/claude:00000000-0000-4000-8000-000000000001",
           "status": "pending",
@@ -270,6 +273,7 @@
           "kind": "ask",
           "received_by_host": false,
           "recipient": "beta/codex:00000000-0000-4000-8000-000000000002",
+          "recipient_state": "online",
           "requested_expires": 1800003600.0,
           "sender": "alpha/claude:00000000-0000-4000-8000-000000000001",
           "status": "pending",
@@ -447,6 +451,7 @@
           "kind": "reply",
           "received_by_host": false,
           "recipient": "alpha/claude:00000000-0000-4000-8000-000000000001",
+          "recipient_state": "online",
           "requested_expires": null,
           "sender": "beta/codex:00000000-0000-4000-8000-000000000002",
           "status": "pending",
@@ -483,6 +488,7 @@
           "kind": "ask",
           "received_by_host": false,
           "recipient": "beta/codex:00000000-0000-4000-8000-000000000002",
+          "recipient_state": "online",
           "requested_expires": null,
           "sender": "alpha/claude:00000000-0000-4000-8000-000000000001",
           "status": "pending",
@@ -560,6 +566,7 @@
           "kind": "inform",
           "received_by_host": false,
           "recipient": "beta/codex:00000000-0000-4000-8000-000000000002",
+          "recipient_state": "online",
           "requested_expires": null,
           "sender": "alpha/claude:00000000-0000-4000-8000-000000000001",
           "status": "pending",
@@ -671,7 +678,7 @@
           "next_after": 2,
           "sessions": [
             {
-              "alias": "alpha",
+              "alias": null,
               "cwd": "/fixture/alpha",
               "enrolled": true,
               "enrollment_current": true,
@@ -686,7 +693,7 @@
               "status_since": 1800000000.0
             },
             {
-              "alias": "beta",
+              "alias": null,
               "enrolled": true,
               "enrollment_current": true,
               "id": "00000000-0000-4000-8000-000000000002",
@@ -968,7 +975,8 @@
         "ok": true,
         "result": {
           "cleared_alias": "beta",
-          "target": "beta/codex:00000000-0000-4000-8000-000000000002"
+          "target": "beta/codex:00000000-0000-4000-8000-000000000002",
+          "warning": "Aliases are deprecated; use the visible session name or exact address."
         }
       }
     },
@@ -1154,6 +1162,7 @@
           "kind": "ask",
           "received_by_host": false,
           "recipient": "beta/codex:00000000-0000-4000-8000-000000000002",
+          "recipient_state": "online",
           "requested_expires": null,
           "sender": "alpha/claude:00000000-0000-4000-8000-000000000001",
           "status": "pending",
@@ -1380,6 +1389,7 @@
           "kind": "ask",
           "received_by_host": false,
           "recipient": "beta/codex:00000000-0000-4000-8000-000000000002",
+          "recipient_state": "online",
           "requested_expires": null,
           "sender": "alpha/claude:00000000-0000-4000-8000-000000000001",
           "status": "pending",
@@ -1416,6 +1426,7 @@
           "kind": "reply",
           "received_by_host": false,
           "recipient": "alpha/claude:00000000-0000-4000-8000-000000000001",
+          "recipient_state": "online",
           "requested_expires": null,
           "sender": "beta/codex:00000000-0000-4000-8000-000000000002",
           "status": "pending",
@@ -1452,6 +1463,7 @@
           "kind": "ask",
           "received_by_host": false,
           "recipient": "beta/codex:00000000-0000-4000-8000-000000000002",
+          "recipient_state": "online",
           "requested_expires": null,
           "sender": "alpha/claude:00000000-0000-4000-8000-000000000001",
           "status": "pending",
@@ -1488,6 +1500,7 @@
           "kind": "reply",
           "received_by_host": false,
           "recipient": "alpha/claude:00000000-0000-4000-8000-000000000001",
+          "recipient_state": "online",
           "requested_expires": null,
           "sender": "beta/codex:00000000-0000-4000-8000-000000000002",
           "status": "pending",
@@ -1524,6 +1537,7 @@
           "kind": "ask",
           "received_by_host": false,
           "recipient": "beta/codex:00000000-0000-4000-8000-000000000002",
+          "recipient_state": "online",
           "requested_expires": null,
           "sender": "alpha/claude:00000000-0000-4000-8000-000000000001",
           "status": "pending",
@@ -1560,6 +1574,7 @@
           "kind": "reply",
           "received_by_host": false,
           "recipient": "alpha/claude:00000000-0000-4000-8000-000000000001",
+          "recipient_state": "online",
           "requested_expires": null,
           "sender": "beta/codex:00000000-0000-4000-8000-000000000002",
           "status": "pending",
@@ -1609,6 +1624,62 @@
           "reset_required": true
         }
       }
+    },
+    {
+      "name": "unpublish_beta",
+      "node": "beta",
+      "path": "/v2/rpc",
+      "request": {
+        "op": "publish",
+        "data": {
+          "sessions": []
+        }
+      },
+      "status": 200,
+      "response": {
+        "ok": true,
+        "result": {
+          "published": 0
+        }
+      }
+    },
+    {
+      "name": "send_offline_exact",
+      "node": "alpha",
+      "path": "/v2/rpc",
+      "request": {
+        "op": "send",
+        "data": {
+          "actor": "alpha/claude:00000000-0000-4000-8000-000000000001",
+          "to": "beta/codex:00000000-0000-4000-8000-000000000002",
+          "id": "00000000-0000-4000-8000-000000000027",
+          "body": "Wait for resume."
+        }
+      },
+      "status": 200,
+      "response": {
+        "ok": true,
+        "result": {
+          "body": "Wait for resume.",
+          "conversation": "00000000-0000-4000-8000-000000000027",
+          "created": 1800000000.0,
+          "expires": 1800043200.0,
+          "hops": 0,
+          "id": "00000000-0000-4000-8000-000000000027",
+          "in_reply_to": null,
+          "kind": "ask",
+          "received_by_host": false,
+          "recipient": "beta/codex:00000000-0000-4000-8000-000000000002",
+          "recipient_state": "offline",
+          "requested_expires": null,
+          "sender": "alpha/claude:00000000-0000-4000-8000-000000000001",
+          "status": "pending",
+          "ttl": 43200,
+          "updated": 1800000000.0,
+          "v": 1,
+          "warning": "Recipient is offline; mail waits until 2027-01-15 20:00:00 UTC."
+        }
+      }
     }
   ],
   "delivery": [
@@ -1625,6 +1696,7 @@
         "kind": "ask",
         "received_by_host": false,
         "recipient": "beta/codex:00000000-0000-4000-8000-000000000002",
+        "recipient_state": "online",
         "requested_expires": 1800003600.0,
         "sender": "alpha/claude:00000000-0000-4000-8000-000000000001",
         "status": "pending",
@@ -1653,6 +1725,7 @@
         "kind": "reply",
         "received_by_host": false,
         "recipient": "alpha/claude:00000000-0000-4000-8000-000000000001",
+        "recipient_state": "online",
         "requested_expires": null,
         "sender": "beta/codex:00000000-0000-4000-8000-000000000002",
         "status": "pending",
@@ -1682,6 +1755,7 @@
         "kind": "ask",
         "received_by_host": false,
         "recipient": "beta/codex:00000000-0000-4000-8000-000000000002",
+        "recipient_state": "online",
         "requested_expires": null,
         "sender": "alpha/claude:00000000-0000-4000-8000-000000000001",
         "status": "pending",
@@ -1712,6 +1786,7 @@
         "kind": "inform",
         "received_by_host": false,
         "recipient": "beta/codex:00000000-0000-4000-8000-000000000002",
+        "recipient_state": "online",
         "requested_expires": null,
         "sender": "alpha/claude:00000000-0000-4000-8000-000000000001",
         "status": "pending",
@@ -1819,10 +1894,14 @@
           "tools": [
             {
               "name": "peers",
-              "description": "List enrolled peers and their availability.",
+              "description": "List enrolled online peers by session name. Set all to include offline sessions.",
               "inputSchema": {
                 "type": "object",
-                "properties": {},
+                "properties": {
+                  "all": {
+                    "type": "boolean"
+                  }
+                },
                 "required": [],
                 "additionalProperties": false
               },
@@ -1834,7 +1913,7 @@
             },
             {
               "name": "send",
-              "description": "Send work within existing user-authorized delegation, or information.",
+              "description": "Send work within existing user-authorized delegation, or information. Address an online peer by [node/]name with optional provider, or use its exact key for offline mail.",
               "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1842,6 +1921,9 @@
                     "type": "string"
                   },
                   "body": {
+                    "type": "string"
+                  },
+                  "provider": {
                     "type": "string"
                   },
                   "kind": {
@@ -1974,7 +2056,7 @@
           "content": [
             {
               "type": "text",
-              "text": "{\"sessions\":[{\"key\":\"alpha/claude:00000000-0000-4000-8000-000000000001\",\"status\":\"idle\",\"name\":\"Alpha\",\"alias\":\"alpha\"},{\"key\":\"beta/codex:00000000-0000-4000-8000-000000000002\",\"status\":\"unknown\",\"online\":false}],\"stale\":false}"
+              "text": "{\"sessions\":[{\"display\":\"Alpha · alpha/claude · 00000000\",\"key\":\"alpha/claude:00000000-0000-4000-8000-000000000001\",\"status\":\"idle\"}],\"stale\":false}"
             }
           ]
         }
@@ -1998,7 +2080,7 @@
           "content": [
             {
               "type": "text",
-              "text": "{\"sessions\":[{\"key\":\"alpha/claude:00000000-0000-4000-8000-000000000001\",\"status\":\"unknown\",\"online\":false,\"name\":\"Alpha\",\"alias\":\"alpha\"},{\"key\":\"beta/codex:00000000-0000-4000-8000-000000000002\",\"status\":\"unknown\",\"online\":false}],\"stale\":true}"
+              "text": "{\"sessions\":[],\"stale\":true}"
             }
           ]
         }
@@ -2049,7 +2131,7 @@
           "content": [
             {
               "type": "text",
-              "text": "{\"id\":\"00000000-0000-4000-8000-000000000010\",\"to\":\"beta/codex:00000000-0000-4000-8000-000000000002\",\"kind\":\"ask\",\"status\":\"pending\",\"received_by_host\":false}"
+              "text": "{\"id\":\"00000000-0000-4000-8000-000000000010\",\"to\":\"beta/codex:00000000-0000-4000-8000-000000000002\",\"kind\":\"ask\",\"status\":\"pending\",\"received_by_host\":false,\"recipient_state\":\"online\"}"
             }
           ]
         }
@@ -2080,6 +2162,7 @@
           "name": "send",
           "arguments": {
             "to": "beta",
+            "provider": "codex",
             "body": "queued"
           }
         }
@@ -2107,6 +2190,7 @@
           "ttl": 43200,
           "expires": 1800043200.0,
           "id": "00000000-0000-4000-8000-000000000080",
+          "provider": "codex",
           "_request_id": "01a3185c-6f40-7000-8000-000000000000"
         },
         "created": 1800000000.0
@@ -2134,7 +2218,7 @@
           "content": [
             {
               "type": "text",
-              "text": "{\"id\":\"00000000-0000-4000-8000-000000000010\",\"sender\":\"alpha/claude:00000000-0000-4000-8000-000000000001\",\"recipient\":\"beta/codex:00000000-0000-4000-8000-000000000002\",\"kind\":\"ask\",\"body\":\"Review “alpha”.\\nSecond line  \",\"status\":\"pending\",\"received_by_host\":false,\"in_reply_to\":null,\"expires\":1800003600.0}"
+              "text": "{\"id\":\"00000000-0000-4000-8000-000000000010\",\"sender\":\"alpha/claude:00000000-0000-4000-8000-000000000001\",\"recipient\":\"beta/codex:00000000-0000-4000-8000-000000000002\",\"kind\":\"ask\",\"body\":\"Review “alpha”.\\nSecond line  \",\"status\":\"pending\",\"received_by_host\":false,\"in_reply_to\":null,\"expires\":1800003600.0,\"recipient_state\":\"online\"}"
             }
           ]
         }
@@ -2176,7 +2260,7 @@
           "content": [
             {
               "type": "text",
-              "text": "{\"id\":\"00000000-0000-4000-8000-000000000011\",\"to\":\"alpha/claude:00000000-0000-4000-8000-000000000001\",\"kind\":\"reply\",\"status\":\"pending\",\"received_by_host\":false,\"in_reply_to\":\"00000000-0000-4000-8000-000000000010\"}"
+              "text": "{\"id\":\"00000000-0000-4000-8000-000000000011\",\"to\":\"alpha/claude:00000000-0000-4000-8000-000000000001\",\"kind\":\"reply\",\"status\":\"pending\",\"received_by_host\":false,\"in_reply_to\":\"00000000-0000-4000-8000-000000000010\",\"recipient_state\":\"online\"}"
             }
           ]
         }
@@ -2217,7 +2301,7 @@
           "content": [
             {
               "type": "text",
-              "text": "{\"id\":\"00000000-0000-4000-8000-000000000012\",\"to\":\"beta/codex:00000000-0000-4000-8000-000000000002\",\"kind\":\"ask\",\"status\":\"pending\",\"received_by_host\":false,\"in_reply_to\":\"00000000-0000-4000-8000-000000000011\"}"
+              "text": "{\"id\":\"00000000-0000-4000-8000-000000000012\",\"to\":\"beta/codex:00000000-0000-4000-8000-000000000002\",\"kind\":\"ask\",\"status\":\"pending\",\"received_by_host\":false,\"in_reply_to\":\"00000000-0000-4000-8000-000000000011\",\"recipient_state\":\"online\"}"
             }
           ]
         }
@@ -2255,7 +2339,7 @@
           "content": [
             {
               "type": "text",
-              "text": "[{\"id\":\"00000000-0000-4000-8000-000000000012\",\"sender\":\"alpha/claude:00000000-0000-4000-8000-000000000001\",\"recipient\":\"beta/codex:00000000-0000-4000-8000-000000000002\",\"kind\":\"ask\",\"body\":\"Check once more.\",\"status\":\"pending\",\"received_by_host\":false,\"read_at\":null,\"in_reply_to\":\"00000000-0000-4000-8000-000000000011\",\"expires\":1800043200.0},{\"id\":\"00000000-0000-4000-8000-000000000010\",\"from\":\"alpha/claude:00000000-0000-4000-8000-000000000001\",\"kind\":\"ask\",\"status\":\"read\",\"read_at\":1800000000.0,\"body_omitted\":true}]"
+              "text": "[{\"id\":\"00000000-0000-4000-8000-000000000012\",\"sender\":\"alpha/claude:00000000-0000-4000-8000-000000000001\",\"recipient\":\"beta/codex:00000000-0000-4000-8000-000000000002\",\"kind\":\"ask\",\"body\":\"Check once more.\",\"status\":\"pending\",\"received_by_host\":false,\"read_at\":null,\"in_reply_to\":\"00000000-0000-4000-8000-000000000011\",\"expires\":1800043200.0,\"recipient_state\":\"online\"},{\"id\":\"00000000-0000-4000-8000-000000000010\",\"from\":\"alpha/claude:00000000-0000-4000-8000-000000000001\",\"kind\":\"ask\",\"status\":\"read\",\"read_at\":1800000000.0,\"body_omitted\":true}]"
             }
           ]
         }
@@ -2299,7 +2383,7 @@
           "content": [
             {
               "type": "text",
-              "text": "[{\"id\":\"00000000-0000-4000-8000-000000000012\",\"sender\":\"alpha/claude:00000000-0000-4000-8000-000000000001\",\"recipient\":\"beta/codex:00000000-0000-4000-8000-000000000002\",\"kind\":\"ask\",\"body\":\"Check once more.\",\"status\":\"pending\",\"received_by_host\":false,\"read_at\":null,\"in_reply_to\":\"00000000-0000-4000-8000-000000000011\",\"expires\":1800043200.0},{\"id\":\"00000000-0000-4000-8000-000000000010\",\"sender\":\"alpha/claude:00000000-0000-4000-8000-000000000001\",\"recipient\":\"beta/codex:00000000-0000-4000-8000-000000000002\",\"kind\":\"ask\",\"body\":\"Review “alpha”.\\nSecond line  \",\"status\":\"read\",\"received_by_host\":true,\"read_at\":1800000000.0,\"detail\":\"accepted by provider\",\"reply_id\":\"00000000-0000-4000-8000-000000000011\",\"in_reply_to\":null,\"expires\":1800003600.0}]"
+              "text": "[{\"id\":\"00000000-0000-4000-8000-000000000012\",\"sender\":\"alpha/claude:00000000-0000-4000-8000-000000000001\",\"recipient\":\"beta/codex:00000000-0000-4000-8000-000000000002\",\"kind\":\"ask\",\"body\":\"Check once more.\",\"status\":\"pending\",\"received_by_host\":false,\"read_at\":null,\"in_reply_to\":\"00000000-0000-4000-8000-000000000011\",\"expires\":1800043200.0,\"recipient_state\":\"online\"},{\"id\":\"00000000-0000-4000-8000-000000000010\",\"sender\":\"alpha/claude:00000000-0000-4000-8000-000000000001\",\"recipient\":\"beta/codex:00000000-0000-4000-8000-000000000002\",\"kind\":\"ask\",\"body\":\"Review “alpha”.\\nSecond line  \",\"status\":\"read\",\"received_by_host\":true,\"read_at\":1800000000.0,\"detail\":\"accepted by provider\",\"reply_id\":\"00000000-0000-4000-8000-000000000011\",\"in_reply_to\":null,\"expires\":1800003600.0}]"
             }
           ]
         }
@@ -2343,7 +2427,7 @@
           "content": [
             {
               "type": "text",
-              "text": "[{\"id\":\"00000000-0000-4000-8000-000000000012\",\"sender\":\"alpha/claude:00000000-0000-4000-8000-000000000001\",\"recipient\":\"beta/codex:00000000-0000-4000-8000-000000000002\",\"kind\":\"ask\",\"body\":\"Check once more.\",\"status\":\"pending\",\"received_by_host\":false,\"read_at\":null,\"in_reply_to\":\"00000000-0000-4000-8000-000000000011\",\"expires\":1800043200.0},{\"id\":\"00000000-0000-4000-8000-000000000010\",\"from\":\"alpha/claude:00000000-0000-4000-8000-000000000001\",\"kind\":\"ask\",\"status\":\"read\",\"read_at\":1800000000.0,\"body_omitted\":true}]"
+              "text": "[{\"id\":\"00000000-0000-4000-8000-000000000012\",\"sender\":\"alpha/claude:00000000-0000-4000-8000-000000000001\",\"recipient\":\"beta/codex:00000000-0000-4000-8000-000000000002\",\"kind\":\"ask\",\"body\":\"Check once more.\",\"status\":\"pending\",\"received_by_host\":false,\"read_at\":null,\"in_reply_to\":\"00000000-0000-4000-8000-000000000011\",\"expires\":1800043200.0,\"recipient_state\":\"online\"},{\"id\":\"00000000-0000-4000-8000-000000000010\",\"from\":\"alpha/claude:00000000-0000-4000-8000-000000000001\",\"kind\":\"ask\",\"status\":\"read\",\"read_at\":1800000000.0,\"body_omitted\":true}]"
             }
           ]
         }
@@ -2650,16 +2734,127 @@
       }
     },
     {
-      "name": "unknown_method",
+      "name": "peers_all",
       "request": {
         "jsonrpc": "2.0",
         "id": 26,
+        "method": "tools/call",
+        "params": {
+          "name": "peers",
+          "arguments": {
+            "all": true
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 26,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"sessions\":[{\"display\":\"Alpha · alpha/claude · 00000000\",\"key\":\"alpha/claude:00000000-0000-4000-8000-000000000001\",\"status\":\"idle\"},{\"display\":\"00000000 · beta/codex · 00000000\",\"key\":\"beta/codex:00000000-0000-4000-8000-000000000002\",\"status\":\"unknown\",\"online\":false}],\"stale\":false}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "send_offline",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 27,
+        "method": "tools/call",
+        "params": {
+          "name": "send",
+          "arguments": {
+            "to": "beta/codex:00000000-0000-4000-8000-000000000002",
+            "body": "Wait for resume."
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 27,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"id\":\"00000000-0000-4000-8000-000000000027\",\"to\":\"beta/codex:00000000-0000-4000-8000-000000000002\",\"kind\":\"ask\",\"status\":\"pending\",\"received_by_host\":false,\"recipient_state\":\"offline\",\"warning\":\"Recipient is offline; mail waits until 2027-01-15 20:00:00 UTC.\"}"
+            }
+          ]
+        }
+      },
+      "spooled": {
+        "id": "01a3185c-b978-7000-8000-000000000000",
+        "op": "send",
+        "data": {
+          "actor": "beta/codex:00000000-0000-4000-8000-000000000002",
+          "to": "beta/codex:00000000-0000-4000-8000-000000000002",
+          "body": "Wait for resume.",
+          "kind": "ask",
+          "ttl": 43200,
+          "expires": 1800043200.0,
+          "id": "00000000-0000-4000-8000-000000000080",
+          "_request_id": "01a3185c-b978-7000-8000-000000000000"
+        },
+        "created": 1800000000.0
+      }
+    },
+    {
+      "name": "send_offline_verbose",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 28,
+        "method": "tools/call",
+        "params": {
+          "name": "send",
+          "arguments": {
+            "to": "beta/codex:00000000-0000-4000-8000-000000000002",
+            "body": "Wait for resume.",
+            "verbose": true
+          }
+        }
+      },
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 28,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"id\":\"00000000-0000-4000-8000-000000000027\",\"sender\":\"alpha/claude:00000000-0000-4000-8000-000000000001\",\"recipient\":\"beta/codex:00000000-0000-4000-8000-000000000002\",\"kind\":\"ask\",\"body\":\"Wait for resume.\",\"status\":\"pending\",\"received_by_host\":false,\"in_reply_to\":null,\"expires\":1800043200.0,\"recipient_state\":\"offline\",\"warning\":\"Recipient is offline; mail waits until 2027-01-15 20:00:00 UTC.\"}"
+            }
+          ]
+        }
+      },
+      "spooled": {
+        "id": "01a3185c-bd60-7000-8000-000000000000",
+        "op": "send",
+        "data": {
+          "actor": "beta/codex:00000000-0000-4000-8000-000000000002",
+          "to": "beta/codex:00000000-0000-4000-8000-000000000002",
+          "body": "Wait for resume.",
+          "kind": "ask",
+          "ttl": 43200,
+          "expires": 1800043200.0,
+          "id": "00000000-0000-4000-8000-000000000080",
+          "_request_id": "01a3185c-bd60-7000-8000-000000000000"
+        },
+        "created": 1800000000.0
+      }
+    },
+    {
+      "name": "unknown_method",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 29,
         "method": "unknown",
         "params": {}
       },
       "response": {
         "jsonrpc": "2.0",
-        "id": 26,
+        "id": 29,
         "error": {
           "code": -32601,
           "message": "Method not found"

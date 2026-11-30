@@ -17,6 +17,9 @@ import (
 
 const IdentityError = "Codex caller identity unavailable or inconsistent. Reconnect MCP with a compatible Codex version, or use an explicit per-session binding."
 
+var ErrSubagent = errors.New("Codex subagents have no Rookery identity. Report to your parent agent.")
+var ErrUnverified = errors.New("Cannot verify Codex thread identity. Reconnect to the Codex app-server.")
+
 var errDiscovery = errors.New("Codex session discovery unavailable")
 
 type discoveryError struct{ reason string }
@@ -229,14 +232,34 @@ type Thread struct {
 		Type  string            `json:"type"`
 		Flags []json.RawMessage `json:"activeFlags"`
 	} `json:"status"`
-	Accept bool `json:"canAcceptDirectInput"`
+	Accept       *bool           `json:"canAcceptDirectInput"`
+	ThreadSource string          `json:"threadSource"`
+	Source       json.RawMessage `json:"source"`
+}
+
+func (t Thread) isSubagent() bool {
+	if t.ThreadSource == "subagent" {
+		return true
+	}
+	// Earlier app servers expose the subagent origin only in the structured source.
+	var source map[string]json.RawMessage
+	if json.Unmarshal(t.Source, &source) != nil {
+		return false
+	}
+	_, subagent := source["subAgent"]
+	return subagent
+}
+
+func (t Thread) publishable() bool {
+	return t.Status.Type != "notLoaded" && !t.isSubagent() &&
+		(strings.TrimSpace(t.Name) != "" || t.Accept == nil || *t.Accept)
 }
 
 func Normalize(t Thread) core.Session {
 	status := "unknown"
 	switch t.Status.Type {
 	case "idle", "systemError":
-		if t.Accept {
+		if t.Accept != nil && *t.Accept {
 			status = "idle"
 		}
 	case "active":
@@ -332,7 +355,7 @@ func (a *Adapter) Discover(ctx context.Context) (rowsOut []core.Session, discove
 			if reply.Thread.ID != id {
 				return nil, errDiscovery
 			}
-			if reply.Thread.Status.Type == "notLoaded" {
+			if !reply.Thread.publishable() {
 				continue
 			}
 			row := Normalize(reply.Thread)
@@ -356,19 +379,41 @@ func (a *Adapter) Discover(ctx context.Context) (rowsOut []core.Session, discove
 	}
 	return nil, errDiscovery
 }
-func (a *Adapter) Busy(ctx context.Context, s core.Session) (provider.BusyState, error) {
-	p, err := a.open(ctx)
-	if err != nil {
-		return provider.Unknown, err
-	}
-	defer p.conn.Close()
+func (a *Adapter) readThread(ctx context.Context, id string) (Thread, error) {
 	var reply struct {
 		Thread Thread `json:"thread"`
 	}
-	if err = p.call("thread/read", map[string]any{"threadId": s.ID, "includeTurns": false}, &reply); err != nil || reply.Thread.ID != s.ID {
+	if !canonical(id) {
+		return Thread{}, ErrUnverified
+	}
+	p, err := a.open(ctx)
+	if err != nil {
+		return Thread{}, ErrUnverified
+	}
+	defer p.conn.Close()
+	if err = p.call("thread/read", map[string]any{"threadId": id, "includeTurns": false}, &reply); err != nil || reply.Thread.ID != id {
+		return Thread{}, ErrUnverified
+	}
+	return reply.Thread, nil
+}
+
+func (a *Adapter) VerifyIdentity(ctx context.Context, id string) error {
+	thread, err := a.readThread(ctx, id)
+	if err != nil {
+		return err
+	}
+	if thread.isSubagent() {
+		return ErrSubagent
+	}
+	return nil
+}
+
+func (a *Adapter) Busy(ctx context.Context, s core.Session) (provider.BusyState, error) {
+	thread, err := a.readThread(ctx, s.ID)
+	if err != nil || !thread.publishable() {
 		return provider.Unknown, errDiscovery
 	}
-	return provider.BusyState(Normalize(reply.Thread).Status), nil
+	return provider.BusyState(Normalize(thread).Status), nil
 }
 func outcome(status, detail string) (core.DeliveryResult, error) {
 	return core.DeliveryResult{Status: status, Detail: detail}, nil
@@ -402,7 +447,7 @@ func (a *Adapter) Deliver(ctx context.Context, s core.Session, m core.Message) (
 		Thread Thread `json:"thread"`
 	}
 	err = p.call("thread/read", map[string]any{"threadId": s.ID, "includeTurns": false}, &reply)
-	if err != nil || reply.Thread.ID != s.ID || Normalize(reply.Thread).Status != "idle" {
+	if err != nil || reply.Thread.ID != s.ID || !reply.Thread.publishable() || Normalize(reply.Thread).Status != "idle" {
 		return outcome("held", "Codex recipient is not confirmed idle; no submission attempted")
 	}
 	// Helper.Deliver has already durably journaled the exact hub claim and

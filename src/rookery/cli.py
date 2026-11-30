@@ -12,20 +12,22 @@ def parser():
     p.add_argument("--state-dir", help="private state directory (default ROOKERY_HOME or ~/.local/state/rookery)")
     p.add_argument("--as", dest="actor", default=os.environ.get("ROOKERY_SESSION", "operator"), help="enrolled provider:session-id; identity is a same-user assertion")
     sub = p.add_subparsers(dest="command", required=True)
-    sub.add_parser("list", help="discover live sessions")
+    listing = sub.add_parser("list", help="discover online sessions")
+    listing.add_argument("--all", action="store_true", help="include offline sessions")
     sessions = sub.add_parser("sessions", help="show live peer sessions as a table")
     sessions.add_argument("--watch", type=int, metavar="SECONDS", help="refresh every 1–3600 seconds")
     e = sub.add_parser("enroll", help="opt a live session into receiving")
     e.add_argument("target")
-    e.add_argument("--alias", help="friendly name bound to this exact session")
+    e.add_argument("--alias", help="deprecated alias for this exact session; use its visible name")
     d = sub.add_parser("disable")
     d.add_argument("target")
-    a = sub.add_parser("clear-alias", help="release an exact local session's alias, including offline sessions")
+    a = sub.add_parser("clear-alias", help="release an exact local session's deprecated alias")
     a.add_argument("target", help="provider:UUID or node/provider:UUID; aliases are not accepted")
     for name in ("send", "reply"):
         s = sub.add_parser(name)
         if name == "send":
-            s.add_argument("--to", required=True)
+            s.add_argument("--to", required=True, help="[node/]name, node/provider, or exact node/provider:UUID")
+            s.add_argument("--provider", help="restrict the recipient to this provider")
             s.add_argument("--kind", choices=["ask", "inform"], default="ask")
         else:
             s.add_argument("message_id")
@@ -163,7 +165,9 @@ def unified_run(args,path):
     client = Client(path,args.actor if args.actor!='operator' else None)
     command = args.command
     if command == 'list':
-        return client.peers()
+        from .client import peer_display
+        directory = client.peers(all=args.all)
+        return {**directory, 'sessions': [{'display': peer_display(row), **row} for row in directory['sessions']]}
     if command == 'sessions':
         return show_sessions(client, args.watch)
     if command == 'health':
@@ -187,14 +191,19 @@ def unified_run(args,path):
     if command == 'inbox':
         return client.inbox(args.limit, peek=args.peek)
     if command == 'enroll':
+        if args.alias:
+            print("rookery: --alias is deprecated; use the visible session name", file=sys.stderr)
         return client.enroll(args.target,args.alias)
     if command in ('disable', 'clear-alias'):
+        if command == 'clear-alias':
+            print("rookery: clear-alias is deprecated; use the visible session name", file=sys.stderr)
         target = args.target if '/' in args.target else client.config['node']+'/'+args.target
         return client.request(command,{'target':target})
     if command in ('send','reply'):
         body = sys.stdin.read() if args.body=='-' else args.body
         if command == 'send':
-            return client.send(args.to,body,args.kind,SEND_TTL if args.ttl is None else args.ttl,args.message_id_override)
+            return client.send(args.to,body,args.kind,SEND_TTL if args.ttl is None else args.ttl,args.message_id_override,
+                               provider=args.provider)
         return client.reply(args.message_id,body,REPLY_TTL if args.ttl is None else args.ttl,args.message_id_override)
     if command == 'ack':
         return client.ack(args.message_id)

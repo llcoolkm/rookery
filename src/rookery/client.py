@@ -75,6 +75,15 @@ def read_config(path):
 
 
 
+def peer_display(peer):
+    location, _, session_id = peer['key'].partition(':')
+    short_id = session_id[:8]
+    name = peer.get('name')
+    if not name or name == session_id:
+        name = short_id
+    return f'{name} · {location} · {short_id}'
+
+
 class Client:
     def __init__(self, state_dir=None, actor=None):
         self.path = state_path(state_dir)
@@ -142,7 +151,7 @@ class Client:
         return {'status':'queued_local','request_id':request_id,'id':data.get('id'),
                 'detail':'saved locally; helper will upload when connected'}
 
-    def peers(self):
+    def peers(self, all=False):
         path = self.path/'directory.json'
         if not path.exists():
             return {'sessions':[],'detail':'helper has not connected yet'}
@@ -150,15 +159,18 @@ class Client:
         value['stale'] = time.time()-value.get('updated',0)>45
         if value['stale']:
             value['sessions'] = [{**s,'online':False,'status':'unknown'} for s in value.get('sessions',[])]
+        if not all:
+            value['sessions'] = [s for s in value.get('sessions', []) if s.get('online')]
         return value
 
     @staticmethod
     def compact(msg):
-        return {k:msg[k] for k in ('id','request_id','sender','recipient','kind','body','status','received_by_host','read_at','detail','reply_id','in_reply_to','followup_id','expires','expired_while') if k in msg}
+        return {k:msg[k] for k in ('id','request_id','sender','recipient','kind','body','status','received_by_host','read_at','detail','reply_id','in_reply_to','followup_id','expires','expired_while','recipient_state','warning') if k in msg}
 
-    def send(self, to, body, kind='ask', ttl=SEND_TTL, message_id=None):
+    def send(self, to, body, kind='ask', ttl=SEND_TTL, message_id=None, *, provider=None):
         return self.compact(self.request('send',{'actor':self.identity(),'to':to,'body':body,'kind':kind,
-            'ttl':ttl,'expires':time.time()+ttl,'id':message_id or str(uuid.uuid4())}))
+            'ttl':ttl,'expires':time.time()+ttl,'id':message_id or str(uuid.uuid4()),
+            **({'provider':provider} if provider is not None else {})}))
 
     def reply(self, message_id, body, ttl=REPLY_TTL, reply_id=None):
         return self.compact(self.request('reply',{'actor':self.identity(),'message_id':message_id,'body':body,
