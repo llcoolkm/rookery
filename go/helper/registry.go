@@ -26,6 +26,16 @@ func NewRegistry(c provider.Config, h platform.Host) *Registry {
 	return &Registry{Config: c, Host: h, Providers: map[string]provider.Provider{"codex": co, "claude": cl, "agy": ag}}
 }
 func (r *Registry) Provider(name string) provider.Provider { return r.Providers[name] }
+func (r *Registry) VerifyCodexIdentity(ctx context.Context, id string) error {
+	p, ok := r.Provider("codex").(interface {
+		VerifyIdentity(context.Context, string) error
+	})
+	if !ok {
+		return codex.ErrUnverified
+	}
+	return p.VerifyIdentity(ctx, id)
+}
+
 func (r *Registry) Discover(ctx context.Context) ([]core.Session, map[string]string) {
 	sessions := []core.Session{}
 	problems := map[string]string{}
@@ -72,7 +82,7 @@ func (r *Registry) Discover(ctx context.Context) ([]core.Session, map[string]str
 	}
 	root, err := r.Host.Paths.StateDir()
 	if err == nil {
-		polling, e := discoverPolling(ctx, r.Host, root, r.Config)
+		polling, e := discoverPolling(ctx, r.Host, root, r.Config, r.VerifyCodexIdentity)
 		if e != nil {
 			problems["polling"] = "polling discovery unavailable"
 		} else {

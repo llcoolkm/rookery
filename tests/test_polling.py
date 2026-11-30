@@ -29,6 +29,9 @@ class PollingTests(unittest.TestCase):
         (self.proc/'sys/kernel/random/boot_id').write_text(self.boot+'\n')
         patcher=patch.object(polling,'PROC',self.proc);patcher.start();self.addCleanup(patcher.stop)
         self.sid=str(uuid.uuid4())
+        proxy = self.enterContext(patch('rookery.codex_adapter.Proxy'))
+        self.thread_read = proxy.return_value.__enter__.return_value.call
+        self.thread_read.return_value = {'thread': {'id': self.sid, 'threadSource': 'user'}}
 
     def register(self):return polling.register(self.store,'codex',self.sid,123,'Laptop Codex')
 
@@ -47,6 +50,13 @@ class PollingTests(unittest.TestCase):
         self.assertEqual(saved['starttime'],'123456');self.assertEqual(saved['boot_id'],self.boot)
         self.assertEqual(self.record().stat().st_mode&0o777,0o600)
         self.assertEqual(self.record().parent.stat().st_mode&0o777,0o700)
+
+    def test_subagent_cannot_register_or_republish_prior_polling_record(self):
+        self.register()
+        self.thread_read.return_value = {'thread': {'id': self.sid, 'source': {'subAgent': 'review'}}}
+        self.assertEqual(polling.discover(self.store), [])
+        with self.assertRaisesRegex(Error, 'Report to your parent'):
+            self.register()
 
     def test_agy_process_can_only_register_for_polling(self):
         polling.register(self.store, 'agy', self.sid, 123, 'Antigravity CLI')

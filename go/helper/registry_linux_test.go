@@ -14,6 +14,7 @@ import (
 	"github.com/llcoolkm/rookery/go/platform"
 	"github.com/llcoolkm/rookery/go/platform/linux"
 	"github.com/llcoolkm/rookery/go/provider"
+	"github.com/llcoolkm/rookery/go/provider/codex"
 )
 
 const testID = "00000000-0000-4000-8000-000000000001"
@@ -25,7 +26,8 @@ type fakeProvider struct {
 	policy provider.Admission
 }
 
-func (p fakeProvider) Name() string { return p.name }
+func (p fakeProvider) VerifyIdentity(context.Context, string) error { return p.err }
+func (p fakeProvider) Name() string                                 { return p.name }
 func (fakeProvider) Capabilities() provider.Capabilities {
 	return provider.Capabilities{Topology: "host"}
 }
@@ -62,7 +64,7 @@ func TestPollingPinValidationAndRemoval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := RegisterPolling(ctx, h, root, "codex", testID, pin.PID, "synthetic polling")
+	r, err := RegisterPolling(ctx, h, root, "claude", testID, pin.PID, "synthetic polling")
 	if err != nil || r.(map[string]any)["delivery"] != "polling" {
 		t.Fatal(r, err)
 	}
@@ -71,18 +73,18 @@ func TestPollingPinValidationAndRemoval(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 	pin.Start = "changed"
-	b, _ := json.Marshal(pollingRecord{Provider: "codex", ID: testID, Name: "synthetic", Pin: pin})
-	if err = h.Files.AtomicWrite(ctx, root, pollingName("codex", testID), b); err != nil {
+	b, _ := json.Marshal(pollingRecord{Provider: "claude", ID: testID, Name: "synthetic", Pin: pin})
+	if err = h.Files.AtomicWrite(ctx, root, pollingName("claude", testID), b); err != nil {
 		t.Fatal(err)
 	}
 	rows, err = DiscoverPolling(ctx, h, root)
 	if err != nil || len(rows) != 0 {
 		t.Fatal("reused PID accepted", rows, err)
 	}
-	if _, err = UnregisterPolling(ctx, h, root, "codex", testID); err != nil {
+	if _, err = UnregisterPolling(ctx, h, root, "claude", testID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = UnregisterPolling(ctx, h, root, "codex", testID); err != nil {
+	if _, err = UnregisterPolling(ctx, h, root, "claude", testID); err != nil {
 		t.Fatal("removal is not idempotent", err)
 	}
 }
@@ -118,7 +120,7 @@ func TestPollingOverridesNativeAndAttachedOverridesPolling(t *testing.T) {
 	h := host(t)
 	root, _ := h.Paths.StateDir()
 	pin, _ := h.Process.Current(ctx)
-	if _, err := RegisterPolling(ctx, h, root, "codex", testID, pin.PID, "polling"); err != nil {
+	if _, err := registerPolling(ctx, h, root, "codex", testID, pin.PID, "polling", fakeProvider{}.VerifyIdentity); err != nil {
 		t.Fatal(err)
 	}
 	native := core.Session{Provider: "codex", ID: testID, PID: pin.PID, Status: "idle"}
@@ -132,6 +134,26 @@ func TestPollingOverridesNativeAndAttachedOverridesPolling(t *testing.T) {
 	rows, _ = r.Discover(ctx)
 	if len(rows) != 1 || rows[0].Delivery != "attached" || !r.Ready(rows[0]) {
 		t.Fatal(rows)
+	}
+}
+
+func TestCodexPollingCannotRepublishSubagent(t *testing.T) {
+	ctx := context.Background()
+	h := host(t)
+	root, _ := h.Paths.StateDir()
+	pin, _ := h.Process.Current(ctx)
+	reject := fakeProvider{err: codex.ErrSubagent}
+	if _, err := registerPolling(ctx, h, root, "codex", testID, pin.PID, "child", reject.VerifyIdentity); !errors.Is(err, codex.ErrSubagent) {
+		t.Fatal("subagent registration accepted", err)
+	}
+	// Seed a registration accepted before the helper began checking provenance.
+	if _, err := registerPolling(ctx, h, root, "codex", testID, pin.PID, "child", fakeProvider{}.VerifyIdentity); err != nil {
+		t.Fatal(err)
+	}
+	r := &Registry{Host: h, Providers: map[string]provider.Provider{"codex": fakeProvider{name: "codex", err: codex.ErrSubagent}}}
+	rows, _ := r.Discover(ctx)
+	if len(rows) != 0 {
+		t.Fatalf("registered child was published: %+v", rows)
 	}
 }
 

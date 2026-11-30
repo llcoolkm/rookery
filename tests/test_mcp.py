@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from rookery.mcp import MAX_LINE, Server, agy_client_resolver, codex_client_resolver, run, serve
+from rookery.mcp import MAX_LINE, Server, agy_client_resolver, bound_client_resolver, codex_client_resolver, run, serve
 
 
 class MCPTests(unittest.TestCase):
@@ -148,7 +148,9 @@ class MCPTests(unittest.TestCase):
 
     def test_codex_auto_identity_is_resolved_per_call(self):
         ids = ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"]
-        with patch('rookery.client.Client') as factory:
+        with patch('rookery.client.Client') as factory, patch('rookery.codex_adapter.Proxy') as proxy:
+            rpc = proxy.return_value.__enter__.return_value.call
+            rpc.side_effect = lambda method, args: {'thread': {'id': args['threadId'], 'source': 'cli'}}
             factory.return_value.peers.return_value = []
             self.server = Server(client_resolver=codex_client_resolver('/private-state'))
             self.request('initialize', {'protocolVersion': '2025-06-18'})
@@ -158,6 +160,35 @@ class MCPTests(unittest.TestCase):
             self.assertEqual([call.kwargs['actor'] for call in factory.call_args_list],
                              ['codex:' + ids[0], 'codex:' + ids[1], 'codex:' + ids[0]])
             self.assertEqual(factory.call_count, 3)
+
+    def test_codex_subagents_rejected_for_every_binding_and_operation(self):
+        from rookery.client import Client, configure
+        child = '00000000-0000-4000-8000-000000000001'
+        parent = '00000000-0000-4000-8000-000000000002'
+        with tempfile.TemporaryDirectory() as directory, patch('rookery.codex_adapter.Proxy') as proxy:
+            configure(directory, "test", "https://hub.example", "x" * 32)
+            client = Client(directory, actor='codex:' + child)
+            parent_client = Client(directory, actor='codex:' + parent)
+            resolvers = [(codex_client_resolver(directory), {'threadId': child}),
+                         (bound_client_resolver(client), {}),
+                         (bound_client_resolver(parent_client), {'threadId': child})]
+            rpc = proxy.return_value.__enter__.return_value.call
+            for source in ({'threadSource': 'subagent'}, {'source': {'subAgent': {'thread_spawn': {}}}}):
+                rpc.return_value = {'thread': {'id': child, 'name': 'Reviewer', 'canAcceptDirectInput': True, **source}}
+                for resolve, meta in resolvers:
+                    self.server = Server(client_resolver=resolve)
+                    self.server.initialized = True
+                    for name, args in [('peers', {}), ('send', {'to': 'Review', 'body': 'hello'}),
+                                       ('reply', {'message_id': parent, 'body': 'done'}),
+                                       ('inbox', {}), ('status', {})]:
+                        response = self.request('tools/call', {'name': name, 'arguments': args, '_meta': meta})
+                        self.assertTrue(response['result']['isError'])
+                        self.assertIn('Report to your parent agent', response['result']['content'][0]['text'])
+            self.assertEqual(os.listdir(os.path.join(directory, 'spool')), [])
+            rpc.return_value = {'thread': {'id': child, 'source': 'cli'}}
+            with self.assertRaisesRegex(ValueError, 'does not match'):
+                bound_client_resolver(parent_client)({'_meta': {'threadId': child}})
+            self.assertIs(bound_client_resolver(client)({}), client)
 
     def test_codex_auto_identity_missing_invalid_or_conflicting_fails_closed(self):
         thread = "00000000-0000-4000-8000-000000000001"
@@ -336,7 +367,7 @@ class MCPTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'cannot be combined'):
                 run(provider='codex')
 
-    def test_real_subprocess_provider_codex_resolves_metadata(self):
+    def test_real_subprocess_provider_codex_requires_verified_thread(self):
         from rookery.client import configure
         with tempfile.TemporaryDirectory() as directory:
             configure(directory, "test", "http://127.0.0.1:9999", "x" * 32, allow_http=True)
@@ -346,12 +377,14 @@ class MCPTests(unittest.TestCase):
                 {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "status", "_meta": {"threadId": "00000000-0000-4000-8000-000000000001"}}},
             ]
             env = {k: v for k, v in os.environ.items() if k != 'ROOKERY_SESSION'}
+            env['CODEX_HOME'] = directory
             process = subprocess.run([sys.executable, '-m', 'rookery.cli', '--state-dir', directory, 'mcp', '--provider', 'codex'],
                 input=''.join(json.dumps(f) + '\n' for f in frames), capture_output=True, text=True, timeout=10, env=env)
             self.assertEqual(process.returncode, 0, process.stderr)
             responses = [json.loads(line) for line in process.stdout.splitlines()]
             self.assertEqual(responses[1]['error']['code'], -32602)
-            self.assertFalse(json.loads(responses[2]['result']['content'][0]['text'])['running'])
+            self.assertTrue(responses[2]['result']['isError'])
+            self.assertIn('Cannot verify Codex thread identity', responses[2]['result']['content'][0]['text'])
 
     def test_requires_explicit_session(self):
         with patch.dict("os.environ", {}, clear=True):
@@ -371,7 +404,7 @@ class MCPTests(unittest.TestCase):
                 [sys.executable, "-c", "from rookery.mcp import run; run()"],
                 input="".join(json.dumps(frame) + "\n" for frame in frames),
                 capture_output=True, text=True, timeout=10,
-                env={**os.environ, "ROOKERY_HOME": directory, "ROOKERY_SESSION": "test/codex:00000000-0000-4000-8000-000000000001"})
+                env={**os.environ, "ROOKERY_HOME": directory, "ROOKERY_SESSION": "test/claude:00000000-0000-4000-8000-000000000001"})
             self.assertEqual(process.returncode, 0, process.stderr)
             responses = [json.loads(line) for line in process.stdout.splitlines()]
             self.assertEqual(len(responses), 3)

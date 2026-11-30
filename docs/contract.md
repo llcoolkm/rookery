@@ -260,10 +260,11 @@ over host discovery, but live attached endpoints win over polling.
 `src/rookery/daemon.py:126`.)
 
 Codex discovery uses loaded-thread listing plus thread/read, not persisted history;
-an untitled thread with explicit `canAcceptDirectInput: false` is omitted unless
-Codex identifies it as a subagent. Subagents can send and poll while direct
-input is disabled. A missing capability is treated as unknown. A thread that is
-active with flags means waiting, active without flags busy, idle/systemError with
+discovery omits every Codex subagent and every untitled thread with explicit
+`canAcceptDirectInput: false`. A missing capability is treated as unknown.
+Codex subagents coordinate through PRs and report to their parent session.
+MCP refuses a subagent caller even if an earlier helper enrolled its UUID.
+Active with flags means waiting, active without flags busy, idle/systemError with
 canAcceptDirectInput true idle, otherwise unknown. Submission rechecks exact UUID
 and idle, then queues once. The Python helper invokes `codex queue` until the
 Go helper replaces it: timeout or nonzero queue exit is uncertain, successful

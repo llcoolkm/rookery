@@ -29,15 +29,16 @@ type rpcRequest struct {
 }
 
 type fakeConn struct {
-	buffer      bytes.Buffer
-	state       string
-	queueMode   string
-	requests    *[]rpcRequest
-	deadlines   *[]time.Time
-	onRead      func()
-	initialized bool
-	ready       bool
-	closed      bool
+	buffer       bytes.Buffer
+	state        string
+	threadSource string
+	queueMode    string
+	requests     *[]rpcRequest
+	deadlines    *[]time.Time
+	onRead       func()
+	initialized  bool
+	ready        bool
+	closed       bool
 }
 
 func (c *fakeConn) Read(b []byte) (int, error) { return c.buffer.Read(b) }
@@ -100,7 +101,7 @@ func (c *fakeConn) Write(b []byte) (int, error) {
 		if !c.ready {
 			return 0, errors.New("not initialized")
 		}
-		result = map[string]any{"thread": map[string]any{"id": testID, "name": "synthetic", "status": map[string]any{"type": c.state}, "canAcceptDirectInput": true}}
+		result = map[string]any{"thread": map[string]any{"id": testID, "name": "synthetic", "status": map[string]any{"type": c.state}, "canAcceptDirectInput": true, "threadSource": c.threadSource}}
 		if c.onRead != nil {
 			c.onRead()
 		}
@@ -172,15 +173,16 @@ func (*fakeConn) SetWriteDeadline(time.Time) error   { return nil }
 func (*fakeConn) Peer() (platform.ProcessRef, error) { return testPin, nil }
 
 type fakeIPC struct {
-	state     string
-	queueMode string
-	requests  []rpcRequest
-	deadlines []time.Time
-	onRead    func()
+	state        string
+	threadSource string
+	queueMode    string
+	requests     []rpcRequest
+	deadlines    []time.Time
+	onRead       func()
 }
 
 func (f *fakeIPC) Dial(context.Context, platform.Endpoint) (platform.Connection, error) {
-	return &fakeConn{state: f.state, queueMode: f.queueMode, requests: &f.requests, deadlines: &f.deadlines, onRead: f.onRead}, nil
+	return &fakeConn{state: f.state, threadSource: f.threadSource, queueMode: f.queueMode, requests: &f.requests, deadlines: &f.deadlines, onRead: f.onRead}, nil
 }
 func (*fakeIPC) Listen(context.Context, platform.Endpoint) (platform.Listener, error) {
 	return nil, errors.New("unsupported")
@@ -438,8 +440,10 @@ func TestPublishableThread(t *testing.T) {
 	}{
 		{`{"name":"  ","canAcceptDirectInput":false}`, false},
 		{`{"name":"titled","canAcceptDirectInput":false}`, true},
-		{`{"canAcceptDirectInput":false,"threadSource":"subagent"}`, true},
-		{`{"canAcceptDirectInput":false,"source":{"subAgent":{"thread_spawn":{}}}}`, true},
+		{`{"canAcceptDirectInput":false,"threadSource":"subagent"}`, false},
+		{`{"canAcceptDirectInput":false,"source":{"subAgent":{"thread_spawn":{}}}}`, false},
+		{`{"name":"named child","canAcceptDirectInput":true,"threadSource":"subagent"}`, false},
+		{`{"name":"legacy child","canAcceptDirectInput":true,"source":{"subAgent":{}}}`, false},
 		{`{"canAcceptDirectInput":false,"source":"cli"}`, false},
 		{`{"canAcceptDirectInput":false,"threadSource":"user","source":{}}`, false},
 		{`{"canAcceptDirectInput":true}`, true},
@@ -453,5 +457,28 @@ func TestPublishableThread(t *testing.T) {
 		if got := thread.publishable(); got != tc.want {
 			t.Errorf("%s: got %v, want %v", tc.thread, got, tc.want)
 		}
+	}
+}
+
+func TestSubagentNeverPublishesOrReceivesNativeSubmission(t *testing.T) {
+	ctx := context.Background()
+	a, ipc, _, row := fixture(t)
+	if err := a.VerifyIdentity(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	ipc.threadSource = "subagent"
+	if err := a.VerifyIdentity(ctx, testID); !errors.Is(err, ErrSubagent) {
+		t.Fatalf("unexpected source result %v", err)
+	}
+	out, err := a.Deliver(ctx, row, message())
+	if err != nil || out.Status != "held" || ipc.queueCount() != 0 {
+		t.Fatal(out, err)
+	}
+	rows, err := a.Discover(ctx)
+	if err != nil || len(rows) != 0 {
+		t.Fatal(rows, err)
+	}
+	if err = a.VerifyIdentity(ctx, "00000000-0000-4000-8000-000000000009"); !errors.Is(err, ErrUnverified) {
+		t.Fatalf("mismatched thread accepted: %v", err)
 	}
 }

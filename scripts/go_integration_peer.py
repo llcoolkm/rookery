@@ -48,4 +48,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    from unittest.mock import patch
+    with patch('rookery.codex_adapter.Proxy') as proxy:
+        proxy.return_value.__enter__.return_value.call.return_value = {
+            'thread': {'id': SESSION, 'source': 'cli'}}
+        main()

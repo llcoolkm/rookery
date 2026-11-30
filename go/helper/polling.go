@@ -34,7 +34,11 @@ func pollingName(provider, id string) string { return "polling-" + provider + "-
 func validName(name string) bool {
 	return strings.TrimSpace(name) != "" && utf8.ValidString(name) && utf8.RuneCountInString(name) <= 256
 }
-func RegisterPolling(ctx context.Context, h platform.Host, root, provider, id string, pid int, name string) (any, error) {
+func RegisterPolling(ctx context.Context, h platform.Host, root, providerName, id string, pid int, name string) (any, error) {
+	return registerPolling(ctx, h, root, providerName, id, pid, name, NewRegistry(provider.Config{}, h).VerifyCodexIdentity)
+}
+
+func registerPolling(ctx context.Context, h platform.Host, root, provider, id string, pid int, name string, verifyCodex func(context.Context, string) error) (any, error) {
 	if err := pollingIdentity(provider, id); err != nil {
 		return nil, err
 	}
@@ -50,6 +54,11 @@ func RegisterPolling(ctx context.Context, h platform.Host, root, provider, id st
 	pin, err := h.Process.Lookup(ctx, pid)
 	if err != nil {
 		return nil, errors.New("polling process is unavailable")
+	}
+	if provider == "codex" {
+		if err = verifyCodex(ctx, id); err != nil {
+			return nil, err
+		}
 	}
 	if root, err = h.Files.PrivateState(ctx, root); err != nil {
 		return nil, errors.New("polling directory must be private and owned by this user")
@@ -74,9 +83,9 @@ func UnregisterPolling(ctx context.Context, h platform.Host, root, provider, id 
 	return map[string]any{"unregistered": provider + ":" + id}, nil
 }
 func DiscoverPolling(ctx context.Context, h platform.Host, root string) ([]core.Session, error) {
-	return discoverPolling(ctx, h, root, provider.Config{})
+	return discoverPolling(ctx, h, root, provider.Config{}, NewRegistry(provider.Config{}, h).VerifyCodexIdentity)
 }
-func discoverPolling(ctx context.Context, h platform.Host, root string, config provider.Config) ([]core.Session, error) {
+func discoverPolling(ctx context.Context, h platform.Host, root string, config provider.Config, verifyCodex func(context.Context, string) error) ([]core.Session, error) {
 	entries, err := h.Files.List(ctx, root)
 	if err != nil {
 		return nil, err
@@ -97,6 +106,9 @@ func discoverPolling(ctx context.Context, h platform.Host, root string, config p
 		}
 		var record pollingRecord
 		if json.Unmarshal(b, &record) != nil || pollingIdentity(record.Provider, record.ID) != nil || entry.Name != pollingName(record.Provider, record.ID) || !validName(record.Name) || !config.Allows(record.Provider, record.ID) || h.Process.Pin(ctx, record.Pin) != nil {
+			continue
+		}
+		if record.Provider == "codex" && verifyCodex(ctx, record.ID) != nil {
 			continue
 		}
 		result = append(result, core.Session{ProcessRef: &record.Pin, Provider: record.Provider, ID: record.ID, PID: record.Pin.PID, Name: record.Name, Status: "waiting", Delivery: "polling", Admission: "none"})

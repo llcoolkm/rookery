@@ -3,6 +3,8 @@ name: rookery-messaging
 description: Exchange requests and replies with enrolled Rookery agent sessions using the Rookery MCP tools.
 ---
 
+Codex subagents work through PRs and report to their parent session.
+
 Use `peers` to discover recipients, `send` for requests or
 information, and `reply` to answer a received request. Session identity
 is bound by the harness integration; do not construct or override it.

@@ -317,6 +317,11 @@ same UUID resume, the hub re-pins the enrollment. Native discovery omits a
 UUID held by two live processes. A stale enrollment has
 `enrollment_current: false` and a `delivery_blocker`.
 
+Codex subagents work through PRs and report to their parent session. The
+helper excludes them from discovery regardless of title or input capability.
+Their MCP calls return an error directing them to their parent. Existing
+messages keep their original recipient and expiry.
+
 ### Automatic enrollment
 
 ```sh

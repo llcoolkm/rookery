@@ -43,10 +43,10 @@ func TestWindowsCLIPrivateOfflineState(t *testing.T) {
 	if err != nil || bytes.Contains(encoded, bytes.Repeat([]byte{'x'}, 32)) {
 		t.Fatal("configure output disclosed bearer token")
 	}
-	run("register-polling", "codex:00000000-0000-4000-8000-000000000001", "--pid", strconv.Itoa(os.Getpid()))
+	run("register-polling", "claude:00000000-0000-4000-8000-000000000001", "--pid", strconv.Itoa(os.Getpid()))
 	run("health")
 	run("inbox", "--as", "codex:00000000-0000-4000-8000-000000000001", "--peek")
-	run("unregister-polling", "codex:00000000-0000-4000-8000-000000000001")
+	run("unregister-polling", "claude:00000000-0000-4000-8000-000000000001")
 	plan := run("service", "install", "--dry-run").(map[string]any)
 	if plan["backend"] != "scheduled-task" || plan["started"] != false {
 		t.Fatal("invalid service plan")

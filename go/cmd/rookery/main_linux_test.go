@@ -69,14 +69,14 @@ func TestCLIIsolatedPollingAndConfiguration(t *testing.T) {
 	if err != nil || bytes.Contains(encoded, bytes.Repeat([]byte{'x'}, 32)) {
 		t.Fatal("configure output disclosed bearer token")
 	}
-	run("register-polling", "codex:00000000-0000-4000-8000-000000000001", "--pid", strconv.Itoa(os.Getpid()))
+	run("register-polling", "claude:00000000-0000-4000-8000-000000000001", "--pid", strconv.Itoa(os.Getpid()))
 	run("daemon", "--once")
 	var savedConfig core.Config
 	raw, err := os.ReadFile(filepath.Join(state, "config.json"))
 	if err != nil || json.Unmarshal(raw, &savedConfig) != nil || len(savedConfig.SessionAllowlist) != 0 {
 		t.Fatal("unexpected initial allowlist", err)
 	}
-	run("configure", "--node", "alpha", "--url", server.URL, "--token-file", token, "--allow-http-loopback", "--session-allowlist", "codex:00000000-0000-4000-8000-000000000001")
+	run("configure", "--node", "alpha", "--url", server.URL, "--token-file", token, "--allow-http-loopback", "--session-allowlist", "claude:00000000-0000-4000-8000-000000000001")
 	raw, err = os.ReadFile(filepath.Join(state, "config.json"))
 	if err != nil || json.Unmarshal(raw, &savedConfig) != nil || len(savedConfig.SessionAllowlist) != 1 {
 		t.Fatal("allowlist was not persisted", err)
@@ -87,7 +87,7 @@ func TestCLIIsolatedPollingAndConfiguration(t *testing.T) {
 		t.Fatal("once helper marked running")
 	}
 	run("inbox", "--as", "codex:00000000-0000-4000-8000-000000000001", "--peek")
-	run("unregister-polling", "codex:00000000-0000-4000-8000-000000000001")
+	run("unregister-polling", "claude:00000000-0000-4000-8000-000000000001")
 	run("busy-delivery", "claude", "off")
 	var config map[string]any
 	b, e := os.ReadFile(filepath.Join(state, "config.json"))

@@ -68,11 +68,12 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual([c.args[0] for c in rpc.call_args_list], ['thread/loaded/list', 'thread/read'])
 
     @patch.object(adapter, 'Proxy')
-    def test_discovery_keeps_messaging_subagents_and_filters_unaddressable_threads(self, proxy):
+    def test_discovery_excludes_subagents_and_unaddressable_threads(self, proxy):
         cases = [
             ({'name': ' ', 'canAcceptDirectInput': False}, False),
-            ({'canAcceptDirectInput': False, 'threadSource': 'subagent'}, True),
-            ({'canAcceptDirectInput': False, 'source': {'subAgent': {}}}, True),
+            ({'canAcceptDirectInput': True, 'name': 'Worker', 'threadSource': 'subagent'}, False),
+            ({'canAcceptDirectInput': False, 'source': {'subAgent': {}}}, False),
+            ({'name': 'Reviewer', 'canAcceptDirectInput': True, 'source': {'subAgent': 'review'}}, False),
             ({'canAcceptDirectInput': True}, True),
             ({'name': 'reviewer', 'canAcceptDirectInput': False}, True),
             ({}, True),
@@ -83,6 +84,15 @@ class AdapterTests(unittest.TestCase):
                 proxy.return_value.__enter__.return_value.call.side_effect = [
                     {'data': [ID]}, {'thread': thread}]
                 self.assertEqual(bool(adapter.discover()), published)
+
+    @patch.object(adapter.subprocess, 'run')
+    @patch.object(adapter, 'Proxy')
+    def test_subagent_cannot_receive_even_with_stale_discovery(self, proxy, run):
+        proxy.return_value.__enter__.return_value.call.return_value = {
+            'thread': {'id': ID, 'threadSource': 'subagent', 'status': {'type': 'idle'},
+                       'canAcceptDirectInput': True, 'name': 'reviewer'}}
+        self.assertEqual(adapter.submit({'id': ID}, 'payload')['status'], 'held')
+        run.assert_not_called()
 
     def test_rpc_notifications_do_not_steal_response(self):
         import json

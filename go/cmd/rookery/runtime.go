@@ -280,29 +280,12 @@ func runPlatform(ctx context.Context, args []string) (any, error) {
 				return nil, e
 			}
 		}
-		var resolver core.MCPResolver
-		if name := a.options["provider"]; name != "" {
-			p := registry.Provider(name)
-			if p == nil {
-				return nil, errors.New("provider unavailable")
-			}
-			resolver = func(ctx context.Context, params map[string]any) (core.MCPBackend, error) {
-				meta := core.CallMetadata{}
-				if raw, ok := params["_meta"].(map[string]any); ok {
-					for k, v := range raw {
-						meta[k], _ = json.Marshal(v)
-					}
-				}
-				identity, e := p.Identity(ctx, meta)
-				if e != nil {
-					return nil, core.InvalidParams(e.Error())
-				}
-				bound := *client
-				bound.Actor = identity
-				return mcpClient{&bound}, nil
-			}
+		p := registry.Provider(a.options["provider"])
+		if a.options["provider"] != "" && p == nil {
+			return nil, errors.New("provider unavailable")
 		}
-		return nil, core.NewMCP(mcpClient{client}, resolver).Serve(ctx, os.Stdin, os.Stdout)
+		resolver := bindMCPClient(client, p, registry.VerifyCodexIdentity)
+		return nil, core.NewMCP(nil, resolver).Serve(ctx, os.Stdin, os.Stdout)
 	}
 	params := map[string]any{}
 	for _, k := range []string{"to", "body", "kind", "id", "alias"} {
@@ -377,6 +360,47 @@ func runPlatform(ctx context.Context, args []string) (any, error) {
 		return nil, errors.New("unknown command or deferred provider operation")
 	}
 	return client.Invoke(ctx, a.command, params)
+}
+
+func bindMCPClient(client *core.Client, dynamic provider.Provider, verifyCodex func(context.Context, string) error) core.MCPResolver {
+	return func(ctx context.Context, params map[string]any) (core.MCPBackend, error) {
+		bound := *client
+		meta, _ := params["_meta"].(map[string]any)
+		if dynamic != nil {
+			callMeta := core.CallMetadata{}
+			for k, v := range meta {
+				callMeta[k], _ = json.Marshal(v)
+			}
+			actor, err := dynamic.Identity(ctx, callMeta)
+			if err != nil {
+				return nil, core.InvalidParams(err.Error())
+			}
+			bound.Actor = actor
+		}
+		actor, err := bound.Identity(ctx)
+		if err != nil {
+			return nil, core.InvalidParams(err.Error())
+		}
+		_, local, _ := strings.Cut(actor, "/")
+		id, codexActor := strings.CutPrefix(local, "codex:")
+		if _, present := meta["threadId"]; present {
+			caller, err := core.CodexMetadataIdentity(params)
+			if err != nil {
+				return nil, err
+			}
+			if err = verifyCodex(ctx, strings.TrimPrefix(caller, "codex:")); err != nil {
+				return nil, core.OperationError(err.Error())
+			}
+			if caller != local {
+				return nil, core.InvalidParams("Codex caller does not match the explicitly bound session.")
+			}
+		} else if codexActor {
+			if err := verifyCodex(ctx, id); err != nil {
+				return nil, core.OperationError(err.Error())
+			}
+		}
+		return mcpClient{&bound}, nil
+	}
 }
 
 type mcpClient struct{ *core.Client }

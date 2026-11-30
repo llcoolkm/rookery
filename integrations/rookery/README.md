@@ -91,6 +91,9 @@ consistency, and refuses calls without a valid UUID. This was verified through
 both App Server calls and an actual model tool call. It is a version-tested
 integration contract, not a guarantee for every Codex client or future release.
 Missing metadata requires a compatible client or an explicit per-session binding.
+In 0.4.0, automatic and explicit Codex bindings verify the exact thread with the
+local app-server on tool calls. Rookery refuses calls from Codex subagents and
+directs them to report to their parent session. Use PRs for subagent work.
 
 For Claude Code on Linux and WSL, Rookery matches its process ancestry to the
 supported `claude agents --json` listing. It pins the Claude PID and process start

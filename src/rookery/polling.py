@@ -73,6 +73,9 @@ def register(ledger, provider, session_id, pid, name=None):
     if not isinstance(name, str) or not name.strip() or len(name) > 256:
         raise Error('polling name must be nonempty text of at most 256 characters')
     pin = _pin(pid)
+    if provider == "codex":
+        from .codex_adapter import require_peer
+        require_peer(session_id)
     record = {'provider': provider, 'id': session_id, 'pid': pid, 'name': name, **pin}
     common.atomic(_directory(ledger) / f'{provider}-{session_id}.json', record)
     return {'registered': f'{provider}:{session_id}', 'pid': pid, 'delivery': 'polling'}
@@ -109,6 +112,9 @@ def discover(ledger):
             pin = _pin(record['pid'])
             if any(record.get(key) != value for key, value in pin.items()):
                 continue
+            if provider == "codex":
+                from .codex_adapter import require_peer
+                require_peer(session_id)
             sessions.append({'provider': provider, 'id': session_id, 'pid': record['pid'],
                              'name': name, 'status': 'waiting', 'delivery': 'polling'})
         except (Error, OSError, ValueError, TypeError, KeyError, AttributeError):
