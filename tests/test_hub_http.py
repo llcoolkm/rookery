@@ -10,9 +10,10 @@ import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlencode
 import uuid
 
-from rookery.conversations import create_conversations_app
+from rookery.conversations import _participant, _thread_page, create_conversations_app
 from rookery.core import Error
 from rookery.hub import Hub, MAX_REQUEST, MESSAGE_BODY_RETENTION, authenticate_hash_file, create_app
 from rookery.hub_http import listener, serve, snapshot_once
@@ -127,7 +128,18 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
         status, body = await viewer(path, query=b'host=lap&agent=Reviewer&status=pending')
         self.assertEqual(status, 200)
         self.assertEqual([thread['count'] for thread in json.loads(body)['threads']], [1, 2])
-        self.assertNotIn(b'Private', body)
+        threads = json.loads(body)['threads']
+        self.assertEqual([t['preview'] for t in threads], ['Separate ask', 'Private reply'])
+        self.assertNotIn(b'Private ask', body)
+        self.assertEqual([t['unread'] for t in threads], [1, 1])
+        self.assertEqual([t['open_asks'] for t in threads], [1, 0])
+        self.assertEqual(json.loads((await viewer(path, query=b'q=PRIVATE+ASK&provider=claude&node=laptop'))[1])
+                         ['threads'], [threads[1]])
+        self.assertEqual(json.loads((await viewer(path, query=b'open_asks=1&q=reviewer'))[1])['threads'], [threads[0]])
+        for query in (b'node=lap', b'provider=agy', b'q=absent', b'open_asks=1&q=private'):
+            self.assertEqual(json.loads((await viewer(path, query=query))[1])['threads'], [])
+        for query in (b'open_asks=bad', b'provider=garbage', b'node=%2F'):
+            self.assertEqual((await viewer(path, query=query))[0], 400)
         self.assertEqual(json.loads((await viewer(path, query=b'agent=unknown'))[1])['threads'], [])
 
         detail = f'{path}/{ask_id}'
@@ -135,10 +147,90 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([message['id'] for message in messages], [ask_id, reply_id])
         self.assertEqual(messages[1]['in_reply_to'], ask_id)
         self.assertEqual(messages[0]['sender']['name'], 'reviewer')
+        self.assertEqual(messages[0]['sender']['provider'], 'codex')
+        self.assertEqual(messages[0]['recipient']['provider'], 'claude')
+        self.assertGreater(messages[0]['expires'], messages[0]['created'])
         self.assertEqual(messages[0]['body'], 'Private ask')
+        self.hub.call('server', 'ack', {'actor': sender, 'message_id': reply_id})
+        self.assertEqual(json.loads((await viewer(path, query=b'q=Private'))[1])['threads'][0]['unread'], 0)
         with patch('rookery.conversations.time.time', return_value=messages[1]['created'] + MESSAGE_BODY_RETENTION + 1):
+            self.assertEqual(json.loads((await viewer(path, query=b'q=Private'))[1])['threads'], [])
+            self.assertEqual(json.loads((await viewer(path, query=b'open_asks=1'))[1])['threads'], [])
+            self.assertIsNone(json.loads((await viewer(path))[1])['threads'][1]['preview'])
             self.assertIsNone(json.loads((await viewer(detail))[1])['messages'][0]['body'])
         self.assertEqual((await viewer(f'{path}/{uuid.uuid4()}'))[0], 404)
+
+    def test_thread_counts_follow_delivery_and_unicode_search_respects_retention(self):
+        sender_id, recipient_id = str(uuid.uuid4()), str(uuid.uuid4())
+        sender, recipient = 'server/codex:' + sender_id, 'server/claude:' + recipient_id
+        self.hub.call('server', 'publish', {'sessions': [
+            {'id': sender_id, 'provider': 'codex', 'status': 'idle', 'name': 'Ärende'},
+            {'id': recipient_id, 'provider': 'claude', 'status': 'idle', 'name': 'Reviewer'},
+        ]})
+        for key in (sender, recipient):
+            self.hub.call('server', 'enroll', {'target': key})
+
+        def threads(**filters):
+            query = urlencode(filters).encode('ascii')
+            return {t['id']: t for t in _thread_page(self.hub, query)['threads']}
+
+        for outcome in ('submitted', 'failed', 'uncertain', 'expired'):
+            with self.subTest(outcome=outcome):
+                mid = str(uuid.uuid4())
+                msg = self.hub.call('server', 'send', {'actor': sender, 'to': recipient,
+                    'id': mid, 'ttl': 60, 'body': 'Straße ' + outcome})
+                self.assertEqual(threads()[mid]['unread'], 1)
+                if outcome == 'expired':
+                    with patch('rookery.hub.time.time', return_value=msg['expires'] + 1):
+                        self.hub.maintain()
+                else:
+                    delivery = self.hub.call('server', 'claim', {'message_id': mid})['delivery']
+                    self.assertEqual(threads()[mid]['unread'], 1)
+                    self.hub.call('server', 'result', {'message_id': mid, 'claim_id': delivery['claim_id'],
+                                                       'status': outcome})
+                thread = threads(q='STRASSE ' + outcome)[mid]
+                self.assertEqual(thread['status'], outcome)
+                self.assertEqual(thread['unread'], 0)
+                self.assertEqual(thread['open_asks'], int(outcome in ('submitted', 'uncertain')))
+                self.assertIn(mid, threads(agent='ärende'))
+                self.assertIn(mid, threads(q='ärende'))
+
+        with patch('rookery.conversations.time.time', return_value=msg['expires'] + MESSAGE_BODY_RETENTION + 2):
+            self.assertEqual(threads(q='STRASSE'), {})
+            self.assertTrue(all(t['preview'] is None for t in threads(q='ärende').values()))
+
+    def test_participant_badge_uses_provider_from_full_session_key(self):
+        for provider in ('claude', 'codex', 'agy', 'extension'):
+            key = f'host/{provider}:{uuid.uuid4()}'
+            row = _participant(key, 'Shared name')
+            self.assertEqual(row['id'], key)
+            self.assertEqual(row['provider'], provider if provider != 'extension' else None)
+
+    async def test_theme_assets_require_viewer_and_use_local_image_policy(self):
+        hashes = self.root / 'viewer.json'
+        hashes.write_text(json.dumps({'viewer': hashlib.sha256(self.token.encode()).hexdigest()}))
+        hashes.chmod(0o600)
+        app = create_conversations_app(self.hub, hashes)
+        host = (b'host', b'localhost')
+        auth = (b'authorization', b'Basic ' + base64.b64encode(f'viewer:{self.token}'.encode()))
+        for path, mime, magic in [
+            ('/themes/themes.js', b'text/javascript; charset=utf-8', b'//'),
+            ('/themes/badges/claude.svg', b'image/svg+xml', b'<svg'),
+            ('/themes/corvids-vibrant/128/rook.webp', b'image/webp', b'RIFF'),
+            ('/themes/emblems/64/unknown.webp', b'image/webp', b'RIFF'),
+        ]:
+            with self.subTest(path=path):
+                self.assertEqual((await self.request(app=app, path=path, method='GET', auth=False,
+                                                     extra_headers=(host,)))[0], 401)
+                status, body = await self.request(app=app, path=path, method='GET', auth=False,
+                                                  extra_headers=(host, auth))
+                self.assertEqual(status, 200)
+                self.assertTrue(body.startswith(magic))
+                self.assertEqual(self.response_headers[b'content-type'], mime)
+                self.assertIn(b"img-src 'self';", self.response_headers[b'content-security-policy'])
+        for path in ('/themes/corvids/64/rook.webp', '/themes/fruit/128/cherry.png', '/themes/../hub.py'):
+            self.assertEqual((await self.request(app=app, path=path, method='GET', auth=False,
+                                                 extra_headers=(host, auth)))[0], 404)
 
     async def test_graph_validation_and_api_counter_exclude_diagnostics(self):
         for path in ('/graph', '/metrics', '/healthz'):

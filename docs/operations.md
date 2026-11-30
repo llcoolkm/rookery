@@ -855,7 +855,10 @@ A healthy hub does not prove that a recipient is loaded or eligible for input.
 
 The optional dashboard shows hub-wide message threads and delivery states. It
 shows a placeholder for bodies already cleared by retention. Older sessions
-whose directory records have expired appear under their session IDs.
+whose directory records have expired appear under their session IDs. The unread
+badge counts pending or dispatching messages that the recipient has yet to read.
+Open asks await a reply before their deadline. Failed and cancelled asks are
+excluded.
 
 Create a separate viewer password and store its hash in a private file. Keep
 the printed password in a password manager.
@@ -953,6 +956,12 @@ any other `Host` gets 400. The password travels in every request, so the proxy
 must serve HTTPS only. Thirty days of message bodies sit behind that one
 password: restrict the route to private or VPN addresses unless you have a
 reason not to, and rate-limit it.
+
+In **Conversations**, press `/` to focus search. Select provider and node
+chips or **Open asks** to filter the thread list. Avatars follow session
+identities, so sessions sharing a display name can be told apart. The gear
+opens the avatar and appearance settings. Corvids (plates) is the default.
+The browser remembers each viewer’s choices locally.
 
 The **Sessions** tab refreshes every five seconds and shows live sessions on
 every node, including published sessions awaiting enrollment. Use **Show offline**
