@@ -954,6 +954,12 @@ must serve HTTPS only. Thirty days of message bodies sit behind that one
 password: restrict the route to private or VPN addresses unless you have a
 reason not to, and rate-limit it.
 
+In **Conversations**, press `/` to focus search. Select provider and node
+chips or **Open asks** to filter the thread list. Avatars follow session
+identities, so sessions sharing a display name can be told apart. The gear
+opens the avatar and appearance settings. Corvids (plates) is the default.
+The browser remembers each viewer’s choices locally.
+
 The **Sessions** tab refreshes every five seconds and shows live sessions on
 every node, including published sessions awaiting enrollment. Use **Show offline**
 to include past session records. Metadata such as working directory and tmux

@@ -7,16 +7,19 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from .common import canonical_id
+from .common import NODE, canonical_id
 from .core import Error
 from .hub import MESSAGE_BODY_RETENTION, TERMINAL, Unavailable, authenticate_hash_file, display_session_name, encoded
 
 PAGE_SIZE = 40
+PROVIDERS = {"claude", "codex", "agy"}
+THEMES = ("corvids-vibrant", "corvids-photo", "robots", "fruit", "emblems", "humans-tile")
 STATES = TERMINAL | {"pending", "read", "dispatching"}
 LOCAL_HOST = re.compile(rb"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", re.I)
 ASSETS = {
     "/": ("index.html", b"text/html; charset=utf-8"),
     "/app.js": ("app.js", b"text/javascript; charset=utf-8"),
+    "/themes/themes.js": ("themes/themes.js", b"text/javascript; charset=utf-8"),
     "/sessions.js": ("sessions.js", b"text/javascript; charset=utf-8"),
     "/style.css": ("style.css", b"text/css; charset=utf-8"),
 }
@@ -24,7 +27,9 @@ ASSETS = {
 
 def _participant(key, name):
     host, identity = key.split("/", 1)
-    return {"id": key, "name": display_session_name(name, identity), "host": host}
+    provider = identity.partition(":")[0]
+    return {"id": key, "name": display_session_name(name, identity), "host": host,
+            "provider": provider if provider in PROVIDERS else None}
 
 
 def _thread_page(hub, query):
@@ -32,28 +37,43 @@ def _thread_page(hub, query):
         if len(query) > 2048:
             raise ValueError()
         params = parse_qs(query.decode("ascii"), keep_blank_values=True, strict_parsing=True, errors="strict")
-        if params.keys() - {"host", "agent", "status", "before"} or any(
+        if params.keys() - {"host", "agent", "status", "before", "provider", "node", "open_asks", "q"} or any(
             len(values) != 1 or len(values[0]) > 256 for values in params.values()
         ):
             raise ValueError()
-        host, agent, status, cursor = (params.get(key, [""])[0] for key in ("host", "agent", "status", "before"))
-        before = int(cursor) if cursor else 2**63 - 1
-        if (status and status not in STATES) or not 1 <= before <= 2**63 - 1:
+        filters = {name: params.get(name, [""])[0].lower() for name in
+                   ("host", "agent", "status", "provider", "node", "open_asks", "q")}
+        before = int(params.get("before", [""])[0] or 2**63 - 1)
+        if ((filters["status"] and filters["status"] not in STATES)
+                or (filters["provider"] and filters["provider"] not in PROVIDERS)
+                or (filters["node"] and not NODE.fullmatch(filters["node"]))
+                or filters["open_asks"] not in ("", "0", "1")
+                or not 1 <= before <= 2**63 - 1):
             raise ValueError()
     except (UnicodeError, ValueError):
         raise Error("invalid conversation filters") from None
 
+    now = time.time()
     with hub._tx(write=False) as db:
         rows = db.execute("""
             WITH latest AS (
-                SELECT MAX(seq) AS seq, COUNT(*) AS count FROM messages
-                GROUP BY json_extract(data,'$.conversation') HAVING MAX(seq) < ?
+                SELECT MAX(seq) AS seq, COUNT(*) AS count,
+                    SUM(json_extract(data,'$.read_at') IS NULL
+                        AND status NOT IN ('acknowledged','replied','cancelled')) AS unread,
+                    SUM(json_extract(data,'$.kind')='ask' AND expires>:now
+                        AND status NOT IN ('replied','expired','cancelled')) AS open_asks,
+                    MAX(CASE WHEN :q<>'' AND retained=1 AND (terminal_at IS NULL OR terminal_at>=:cutoff)
+                        THEN instr(lower(json_extract(data,'$.body')), :q) ELSE 0 END) AS body_match
+                FROM messages GROUP BY json_extract(data,'$.conversation') HAVING MAX(seq) < :before
             ), threads AS (
                 SELECT json_extract(m.data,'$.conversation') AS id,
                     json_extract(m.data,'$.sender') AS sender,
                     json_extract(m.data,'$.recipient') AS recipient,
                     json_extract(m.data,'$.created') AS created,
-                    m.sender_node, m.recipient_node, m.status, latest.count, m.seq
+                    CASE WHEN m.retained=1 AND (m.terminal_at IS NULL OR m.terminal_at>=:cutoff)
+                         THEN substr(json_extract(m.data,'$.body'),1,160) END AS preview,
+                    m.sender_node, m.recipient_node, m.status, latest.count, latest.unread,
+                    latest.open_asks, latest.body_match, m.seq
                 FROM latest JOIN messages m USING (seq)
             )
             SELECT t.*, json_extract(s.data,'$.name') AS sender_name,
@@ -61,13 +81,21 @@ def _thread_page(hub, query):
             FROM threads t
             LEFT JOIN sessions s ON s.key=t.sender
             LEFT JOIN sessions r ON r.key=t.recipient
-            WHERE (?='' OR t.status=?)
-              AND (?='' OR instr(t.sender_node,?) OR instr(t.recipient_node,?))
-              AND (?='' OR instr(lower(t.sender),?) OR instr(lower(t.recipient),?)
-                   OR instr(lower(json_extract(s.data,'$.name')),?)
-                   OR instr(lower(json_extract(r.data,'$.name')),?))
-            ORDER BY t.seq DESC LIMIT ?
-            """, (before, status, status, *([host.lower()] * 3), *([agent.lower()] * 5), PAGE_SIZE + 1)).fetchall()
+            WHERE (:status='' OR t.status=:status)
+              AND (:host='' OR instr(t.sender_node,:host) OR instr(t.recipient_node,:host))
+              AND (:node='' OR :node IN (t.sender_node,t.recipient_node))
+              AND (:provider='' OR instr(t.sender,'/' || :provider || ':')
+                   OR instr(t.recipient,'/' || :provider || ':'))
+              AND (:open_asks<>'1' OR t.open_asks>0)
+              AND (:agent='' OR instr(lower(t.sender),:agent) OR instr(lower(t.recipient),:agent)
+                   OR instr(lower(json_extract(s.data,'$.name')),:agent)
+                   OR instr(lower(json_extract(r.data,'$.name')),:agent))
+              AND (:q='' OR t.body_match>0 OR instr(lower(t.sender),:q) OR instr(lower(t.recipient),:q)
+                   OR instr(lower(json_extract(s.data,'$.name')),:q)
+                   OR instr(lower(json_extract(r.data,'$.name')),:q))
+            ORDER BY t.seq DESC LIMIT :limit
+            """, {**filters, "now": now, "cutoff": now - MESSAGE_BODY_RETENTION,
+                  "before": before, "limit": PAGE_SIZE + 1}).fetchall()
         threads = [{
             "id": row["id"],
             "sender": _participant(row["sender"], row["sender_name"]),
@@ -75,6 +103,9 @@ def _thread_page(hub, query):
             "created": row["created"],
             "status": row["status"],
             "count": row["count"],
+            "unread": row["unread"],
+            "open_asks": row["open_asks"],
+            "preview": row["preview"],
         } for row in rows[:PAGE_SIZE]]
     return {"threads": threads, "next_before": rows[PAGE_SIZE - 1]["seq"] if len(rows) > PAGE_SIZE else None}
 
@@ -84,7 +115,7 @@ def _transcript(hub, thread_id):
     cutoff = time.time() - MESSAGE_BODY_RETENTION
     with hub._tx(write=False) as db:
         rows = db.execute("""
-            SELECT m.id, m.status,
+            SELECT m.id, m.status, m.expires,
                 json_extract(m.data,'$.sender') AS sender,
                 json_extract(m.data,'$.recipient') AS recipient,
                 json_extract(s.data,'$.name') AS sender_name,
@@ -107,6 +138,7 @@ def _transcript(hub, thread_id):
             "created": row["created"],
             "status": row["status"],
             "kind": row["kind"],
+            "expires": row["expires"],
             "in_reply_to": row["in_reply_to"],
             "body": row["body"],
         } for row in rows]}
@@ -134,6 +166,13 @@ def create_conversations_app(hub, password_hashes, hosts=()):
     hosts = frozenset(host.lower().encode("ascii") for host in hosts)
     assets_dir = Path(__file__).with_name("conversations_ui")
     assets = {path: ((assets_dir / name).read_bytes(), mime) for path, (name, mime) in ASSETS.items()}
+    for theme in THEMES:
+        for size in ("64", "128"):
+            for tile in (assets_dir / "themes" / theme / size).glob("*.webp"):
+                assets["/" + tile.relative_to(assets_dir).as_posix()] = (tile.read_bytes(), b"image/webp")
+    for badge in (*PROVIDERS, "unknown"):
+        path = f"themes/badges/{badge}.svg"
+        assets["/" + path] = ((assets_dir / path).read_bytes(), b"image/svg+xml")
     password_hashes = Path(password_hashes)
 
     async def app(scope, receive, send):
@@ -150,7 +189,7 @@ def create_conversations_app(hub, password_hashes, hosts=()):
                 (b"cross-origin-opener-policy", b"same-origin"),
                 (b"content-security-policy",
                  b"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-                 b"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
+                 b"img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
                 *extra,
             ]
             await send({"type": "http.response.start", "status": code, "headers": headers})
