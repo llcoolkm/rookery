@@ -3,7 +3,9 @@ import copy
 import http.client
 import json
 from pathlib import Path
+import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -457,6 +459,62 @@ class HelperTests(unittest.TestCase):
         self.helper.sync_once()
         client = Client(self.path, actor=message['recipient'])
         self.assertEqual(client.status(message['id'])['status'], 'submitted')
+
+    def test_sync_retries_locked_apply_from_same_cursor(self):
+        apply = self.helper.store.apply
+        attempts = []
+
+        def apply_after_lock(events, cursor):
+            attempts.append(cursor)
+            if len(attempts) == 1:
+                raise sqlite3.OperationalError('database is locked')
+            apply(events, cursor)
+            self.helper.stop.set()
+
+        def check_backoff(delay):
+            self.assertEqual(delay, 1)
+            self.helper.health()
+            status = Client(self.path).status()
+            self.assertFalse(status['connected'])
+            self.assertEqual(status['error'], 'database is locked')
+
+        with patch('rookery.daemon.HubClient', return_value=self.hub), \
+             patch.object(self.helper.store, 'apply', side_effect=apply_after_lock), \
+             patch.object(self.helper.stop, 'wait', side_effect=check_backoff) as wait:
+            self.helper.sync_loop()
+        wait.assert_called_once()
+        self.assertEqual([data['cursor'] for op, data in self.hub.calls], [0, 0])
+        self.assertEqual(self.helper.store.get('cursor'), 1)
+        self.helper.health()
+        status = Client(self.path).status()
+        self.assertTrue(status['connected'])
+        self.assertIsNone(status['error'])
+
+    def test_dead_worker_records_health_and_exits_process(self):
+        script = """
+import sys
+from unittest.mock import patch
+from rookery.cli import main
+
+def worker(helper):
+    if mode == 'error':
+        raise RuntimeError('broken worker')
+
+mode = sys.argv.pop()
+with patch('rookery.daemon.Helper.sync_loop', worker), patch('rookery.daemon.Helper.cycle'):
+    sys.exit(main())
+"""
+        for mode, reason in [('return', 'exited unexpectedly'), ('error', 'RuntimeError: broken worker')]:
+            with self.subTest(mode=mode):
+                result = subprocess.run([sys.executable, '-c', script, '--state-dir', str(self.path),
+                                         'daemon', mode], capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                status = Client(self.path).status()
+                self.assertFalse(status['connected'])
+                self.assertFalse(status['running'])
+                self.assertIn('sync worker', status['error'])
+                self.assertIn(reason, status['error'])
+                self.assertIn(status['error'], result.stderr)
 
     def test_sync_cursor_and_messages_rollback_together(self):
         message = self.incoming()
