@@ -41,7 +41,7 @@ def _thread_page(hub, query):
             len(values) != 1 or len(values[0]) > 256 for values in params.values()
         ):
             raise ValueError()
-        filters = {name: params.get(name, [""])[0].lower() for name in
+        filters = {name: params.get(name, [""])[0].casefold() for name in
                    ("host", "agent", "status", "provider", "node", "open_asks", "q")}
         before = int(params.get("before", [""])[0] or 2**63 - 1)
         if ((filters["status"] and filters["status"] not in STATES)
@@ -55,15 +55,18 @@ def _thread_page(hub, query):
 
     now = time.time()
     with hub._tx(write=False) as db:
+        # SQLite's built-in lower() only handles ASCII.
+        db.create_function("casefold", 1, lambda text: text.casefold() if text is not None else None,
+                           deterministic=True)
         rows = db.execute("""
             WITH latest AS (
                 SELECT MAX(seq) AS seq, COUNT(*) AS count,
                     SUM(json_extract(data,'$.read_at') IS NULL
-                        AND status NOT IN ('acknowledged','replied','cancelled')) AS unread,
+                        AND status IN ('pending','dispatching')) AS unread,
                     SUM(json_extract(data,'$.kind')='ask' AND expires>:now
-                        AND status NOT IN ('replied','expired','cancelled')) AS open_asks,
+                        AND status NOT IN ('replied','expired','failed','cancelled')) AS open_asks,
                     MAX(CASE WHEN :q<>'' AND retained=1 AND (terminal_at IS NULL OR terminal_at>=:cutoff)
-                        THEN instr(lower(json_extract(data,'$.body')), :q) ELSE 0 END) AS body_match
+                        THEN instr(casefold(json_extract(data,'$.body')), :q) ELSE 0 END) AS body_match
                 FROM messages GROUP BY json_extract(data,'$.conversation') HAVING MAX(seq) < :before
             ), threads AS (
                 SELECT json_extract(m.data,'$.conversation') AS id,
@@ -87,12 +90,12 @@ def _thread_page(hub, query):
               AND (:provider='' OR instr(t.sender,'/' || :provider || ':')
                    OR instr(t.recipient,'/' || :provider || ':'))
               AND (:open_asks<>'1' OR t.open_asks>0)
-              AND (:agent='' OR instr(lower(t.sender),:agent) OR instr(lower(t.recipient),:agent)
-                   OR instr(lower(json_extract(s.data,'$.name')),:agent)
-                   OR instr(lower(json_extract(r.data,'$.name')),:agent))
-              AND (:q='' OR t.body_match>0 OR instr(lower(t.sender),:q) OR instr(lower(t.recipient),:q)
-                   OR instr(lower(json_extract(s.data,'$.name')),:q)
-                   OR instr(lower(json_extract(r.data,'$.name')),:q))
+              AND (:agent='' OR instr(casefold(t.sender),:agent) OR instr(casefold(t.recipient),:agent)
+                   OR instr(casefold(json_extract(s.data,'$.name')),:agent)
+                   OR instr(casefold(json_extract(r.data,'$.name')),:agent))
+              AND (:q='' OR t.body_match>0 OR instr(casefold(t.sender),:q) OR instr(casefold(t.recipient),:q)
+                   OR instr(casefold(json_extract(s.data,'$.name')),:q)
+                   OR instr(casefold(json_extract(r.data,'$.name')),:q))
             ORDER BY t.seq DESC LIMIT :limit
             """, {**filters, "now": now, "cutoff": now - MESSAGE_BODY_RETENTION,
                   "before": before, "limit": PAGE_SIZE + 1}).fetchall()

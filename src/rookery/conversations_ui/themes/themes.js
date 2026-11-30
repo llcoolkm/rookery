@@ -20,15 +20,37 @@ window.rookeryAvatar = function (base, theme, who, assigned, size = 128) {
   const name = who.system ? "hub" : !who.id ? "unknown" : t.variants[slot];
   return `${base}/${theme}/${size}/${name}.${t.ext}`;
 };
-// Collision-free assignment for the sessions currently in view: each id prefers its
-// hash slot and probes to the next free one, in sorted id order (deterministic).
-// Unique for up to n sessions; beyond n, slots repeat by plain hash.
-window.rookeryAssign = function (ids, n) {
-  const map = new Map(), used = new Set();
-  for (const id of [...new Set(ids)].sort()) {
-    let v = window.rookeryVariant(id, n);
-    if (used.size < n) { while (used.has(v)) v = (v + 1) % n; used.add(v); }
-    map.set(id, v);
+// Reserve online identities first. History keeps its slot across views; promoting
+// a historical identity may require moving it to distinguish it on the rail.
+window.rookeryAssign = function (onlineIds, visibleIds, n, state) {
+  // The thread list can arrive before the first successful online snapshot.
+  if (!onlineIds) return;
+  const {slots} = state;
+  function assign(id, used) {
+    let slot = slots.get(id) ?? window.rookeryVariant(id, n);
+    if (used.size < n) {
+      while (used.has(slot)) slot = (slot + 1) % n;
+    }
+    slots.set(id, slot);
+    used.add(slot);
   }
-  return map;
+
+  const online = new Set(onlineIds);
+  const used = new Set();
+  const waiting = [];
+  // Keep the incumbent first in any contested slot, then reserve every other
+  // non-conflicting cached slot before probing for the remaining online peers.
+  const sorted = [...online].sort();
+  const priority = sorted.filter(id => state.online.has(id)).concat(sorted.filter(id => !state.online.has(id)));
+  for (const id of priority) {
+    if (slots.has(id) && !used.has(slots.get(id))) used.add(slots.get(id));
+    else waiting.push(id);
+  }
+  for (const id of waiting) assign(id, used);
+  state.online = online;
+
+  const occupied = new Set(slots.values());
+  for (const id of [...new Set(visibleIds)].sort()) {
+    if (!slots.has(id)) assign(id, occupied);
+  }
 };

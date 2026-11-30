@@ -19,6 +19,8 @@ const clock = new Intl.DateTimeFormat(undefined, {hour: "numeric", minute: "2-di
 const dark = matchMedia("(prefers-color-scheme: dark)");
 const activeFilters = new URLSearchParams();
 const threads = new Map();
+const avatarAssignments = {slots: new Map(), online: new Set()};
+let onlineIds;
 let sessions = [];
 let selectedId = null;
 let nextBefore = null;
@@ -71,11 +73,12 @@ function portrait(person) {
 function updatePortraits() {
   const tiles = [...workspace.querySelectorAll(".av")];
   const ids = tiles.filter(tile => !tile.dataset.system && tile.dataset.id).map(tile => tile.dataset.id);
-  const assigned = window.rookeryAssign(ids, themes[theme].variants.length);
+  window.rookeryAssign(onlineIds, ids, themes[theme].variants.length, avatarAssignments);
   for (const tile of tiles) {
     tile.classList.toggle("sq", themes[theme].shape === "square");
-    const small = window.rookeryAvatar(themeBase, theme, tile.dataset, assigned, 64);
-    const large = window.rookeryAvatar(themeBase, theme, tile.dataset, assigned, 128);
+    const person = tile.dataset.system || avatarAssignments.slots.has(tile.dataset.id) ? tile.dataset : {};
+    const small = window.rookeryAvatar(themeBase, theme, person, avatarAssignments.slots, 64);
+    const large = window.rookeryAvatar(themeBase, theme, person, avatarAssignments.slots, 128);
     const image = tile.querySelector(".a");
     if (image.getAttribute("src") !== small) {
       image.srcset = small + " 1x, " + large + " 2x";
@@ -185,14 +188,15 @@ function renderFilters() {
 function renderRail() {
   const rail = $("#rail");
   const visible = sessions.filter(session => session.online);
-  const tiles = visible.map(session => {
-    const person = {...session, id: session.node + "/" + session.provider + ":" + session.id, host: session.node};
+  const people = visible.map(s => ({...s, id: s.node + "/" + s.provider + ":" + s.id, host: s.node}));
+  onlineIds = people.map(person => person.id);
+  const tiles = people.map(person => {
     const tile = portrait(person);
     const dot = el("i", "dot");
-    dot.dataset.status = session.status;
+    dot.dataset.status = person.status;
     tile.append(dot);
     tile.setAttribute("role", "img");
-    tile.title = description(person) + " · " + session.status + " · " + session.id.slice(0, 8);
+    tile.title = description(person) + " · " + person.status + " · " + person.id.split(":").at(-1).slice(0, 8);
     tile.setAttribute("aria-label", tile.title);
     return tile;
   });

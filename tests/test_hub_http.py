@@ -10,9 +10,10 @@ import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlencode
 import uuid
 
-from rookery.conversations import _participant, create_conversations_app
+from rookery.conversations import _participant, _thread_page, create_conversations_app
 from rookery.core import Error
 from rookery.hub import Hub, MAX_REQUEST, MESSAGE_BODY_RETENTION, authenticate_hash_file, create_app
 from rookery.hub_http import listener, serve, snapshot_once
@@ -158,6 +159,45 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(json.loads((await viewer(path))[1])['threads'][1]['preview'])
             self.assertIsNone(json.loads((await viewer(detail))[1])['messages'][0]['body'])
         self.assertEqual((await viewer(f'{path}/{uuid.uuid4()}'))[0], 404)
+
+    def test_thread_counts_follow_delivery_and_unicode_search_respects_retention(self):
+        sender_id, recipient_id = str(uuid.uuid4()), str(uuid.uuid4())
+        sender, recipient = 'server/codex:' + sender_id, 'server/claude:' + recipient_id
+        self.hub.call('server', 'publish', {'sessions': [
+            {'id': sender_id, 'provider': 'codex', 'status': 'idle', 'name': 'Ärende'},
+            {'id': recipient_id, 'provider': 'claude', 'status': 'idle', 'name': 'Reviewer'},
+        ]})
+        for key in (sender, recipient):
+            self.hub.call('server', 'enroll', {'target': key})
+
+        def threads(**filters):
+            query = urlencode(filters).encode('ascii')
+            return {t['id']: t for t in _thread_page(self.hub, query)['threads']}
+
+        for outcome in ('submitted', 'failed', 'uncertain', 'expired'):
+            with self.subTest(outcome=outcome):
+                mid = str(uuid.uuid4())
+                msg = self.hub.call('server', 'send', {'actor': sender, 'to': recipient,
+                    'id': mid, 'ttl': 60, 'body': 'Straße ' + outcome})
+                self.assertEqual(threads()[mid]['unread'], 1)
+                if outcome == 'expired':
+                    with patch('rookery.hub.time.time', return_value=msg['expires'] + 1):
+                        self.hub.maintain()
+                else:
+                    delivery = self.hub.call('server', 'claim', {'message_id': mid})['delivery']
+                    self.assertEqual(threads()[mid]['unread'], 1)
+                    self.hub.call('server', 'result', {'message_id': mid, 'claim_id': delivery['claim_id'],
+                                                       'status': outcome})
+                thread = threads(q='STRASSE ' + outcome)[mid]
+                self.assertEqual(thread['status'], outcome)
+                self.assertEqual(thread['unread'], 0)
+                self.assertEqual(thread['open_asks'], int(outcome in ('submitted', 'uncertain')))
+                self.assertIn(mid, threads(agent='ärende'))
+                self.assertIn(mid, threads(q='ärende'))
+
+        with patch('rookery.conversations.time.time', return_value=msg['expires'] + MESSAGE_BODY_RETENTION + 2):
+            self.assertEqual(threads(q='STRASSE'), {})
+            self.assertTrue(all(t['preview'] is None for t in threads(q='ärende').values()))
 
     def test_participant_badge_uses_provider_from_full_session_key(self):
         for provider in ('claude', 'codex', 'agy', 'extension'):
