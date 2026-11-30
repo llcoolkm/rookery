@@ -5,7 +5,7 @@
 # See docs/operations.md#adding-a-node for the complete onboarding procedure.
 set -euo pipefail
 usage() {
-    echo 'usage: hub-node.sh [--namespace NAMESPACE] [--secret SECRET] [--backup-dir DIR] list | add NODE SHA256HEX | remove NODE' >&2
+    echo 'usage: hub-node.sh [--namespace NAMESPACE] [--secret SECRET] [--backup-dir DIR] list | add NODE SHA256HEX | remove NODE | rename OLD NEW' >&2
     exit 2
 }
 ns=rookery
@@ -26,7 +26,7 @@ done
 cmd=${args[0]}
 case "$cmd" in
     list) ((${#args[@]} == 1)) || usage ;;
-    add) ((${#args[@]} == 3)) || usage ;;
+    add|rename) ((${#args[@]} == 3)) || usage ;;
     remove) ((${#args[@]} == 2)) || usage ;;
     *) usage ;;
 esac
@@ -36,7 +36,7 @@ trap 'rm -rf -- "${work:?}"' EXIT
 kubectl -n "$ns" get secret "$secret" -o json > "$work/current.json"
 python3 -I - "$cmd" "${args[1]:-}" "${args[2]:-}" "$work" <<'PY'
 import base64, json, re, sys
-cmd, node, digest, work = sys.argv[1:]
+cmd, node, argument, work = sys.argv[1:]
 def pairs(items):
     result = {}
     for key, value in items:
@@ -62,6 +62,7 @@ if not re.fullmatch(r'[a-z][a-z0-9-]{0,31}', node):
     sys.exit('bad node name')
 new = dict(cur)
 if cmd == 'add':
+    digest = argument
     if not re.fullmatch(r'[0-9a-f]{64}', digest):
         sys.exit('hash must be a lowercase SHA-256 hex digest; raw tokens are not accepted')
     if node in cur:
@@ -72,6 +73,12 @@ if cmd == 'add':
 else:
     if node not in cur:
         sys.exit('node is not a hub node')
+    if cmd == 'rename':
+        if not re.fullmatch(r'[a-z][a-z0-9-]{0,31}', argument):
+            sys.exit('bad destination node name')
+        if argument in cur:
+            sys.exit('destination node already exists')
+        new[argument] = cur[node]
     del new[node]
     if not new:
         sys.exit('refusing to remove the last node')
@@ -92,9 +99,9 @@ cp -- "$work/current.json" "$backup"
 echo "backup: $backup"
 kubectl -n "$ns" patch secret "$secret" --type merge --patch-file "$work/patch.json"
 kubectl -n "$ns" get secret "$secret" -o json > "$work/after.json"
-python3 -I - "$cmd" "${args[1]}" "$work" <<'PY'
+python3 -I - "$cmd" "${args[1]}" "${args[2]:-}" "$work" <<'PY'
 import base64, json, sys
-cmd, node, work = sys.argv[1:]
+cmd, node, argument, work = sys.argv[1:]
 def load(name):
     with open(work + '/' + name + '.json') as source:
         return json.loads(base64.b64decode(json.load(source)['data']['tokens.json']))
@@ -105,7 +112,12 @@ if not all(after.get(k) == v for k, v in before.items() if k != node):
     sys.exit('verification failed: untouched entries changed; backup kept')
 if after != expected:
     sys.exit('verification failed: requested change not applied exactly; backup kept')
-print(f'{cmd} {node}: verified; backup kept')
+target = f'{node} -> {argument}' if cmd == 'rename' else node
+print(f'{cmd} {target}: verified; backup kept')
 PY
 echo 'The hub rereads the file per request; kubelet propagation can take up to approximately two minutes.'
-echo 'Restore by applying the backup after removing metadata.resourceVersion.'
+if [[ "$cmd" == rename ]]; then
+    echo 'For rollback, stop the helper, inventory new mail and reverse the rename; see docs/node-rename.md.'
+else
+    echo 'Restore by applying the backup after removing metadata.resourceVersion.'
+fi

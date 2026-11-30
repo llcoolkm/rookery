@@ -119,6 +119,12 @@ runs on the Python hub host or through the Kubernetes script.
    [Session setup](#session-setup) and [Provider integration](#provider-integration)
    for MCP installation and delivery requirements.
 
+### Renaming a node
+
+A node rename creates a new routing identity. Use the [node rename
+procedure](node-rename.md) to inventory old mail, move the existing token hash,
+and start the helper with fresh node-local state.
+
 ### Removing a node or rotating its token
 
 Stop the node's helper before revoking access. The hub operator removes it:

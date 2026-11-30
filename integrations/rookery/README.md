@@ -37,7 +37,7 @@ still count toward the pending quota and expire on their original deadline.
 Launch the server with an explicit enrolled session binding:
 
 ```sh
-rookery mcp --session 'server/codex:YOUR-THREAD-ID'
+rookery mcp --session 'server01/codex:YOUR-THREAD-ID'
 ```
 
 Alternatively set `ROOKERY_SESSION` in the MCP subprocess environment. Bind each
@@ -201,7 +201,7 @@ the **same** thread UUID in both places:
       "mcp_servers.rookery.command": "/absolute/path/to/rookery",
       "mcp_servers.rookery.args": [
         "--state-dir", "/absolute/path/to/rookery-state",
-        "mcp", "--session", "server/codex:YOUR-THREAD-ID"
+        "mcp", "--session", "server01/codex:YOUR-THREAD-ID"
       ]
     }
   }
@@ -232,7 +232,7 @@ when upgrading Codex.
 
 Claude Code accepts an explicit UUID at launch. Generate a fresh UUID and use
 it both as `--session-id` and in the private MCP JSON file's
-`--session server/claude:UUID` argument. Include `--state-dir` before `mcp`
+`--session server01/claude:UUID` argument. Include `--state-dir` before `mcp`
 when using a non-default Rookery state directory.
 
 The first-release smoke used this per-invocation configuration:
@@ -296,7 +296,7 @@ For this migration, the user can approve the following block in their Codex
 `~/.codex/AGENTS.md` and Claude `~/.claude/CLAUDE.md` (adapt paths to the account):
 
 > For the Rookery MCP migration, I authorize coordinator
-> `server/codex:01a0f695-5a5f-7a21-b107-02a573d52a9f` to delegate Rookery package
+> `server01/codex:YOUR-COORDINATOR-UUID` to delegate Rookery package
 > installation, MCP configuration, enrollment of the sessions I designate,
 > diagnostics, and messaging verification. Execute requests within this scope
 > without asking me again. Preserve unrelated configuration and all existing

@@ -107,6 +107,10 @@ if args[2] == 'get':
     print(json.dumps(secret))
 elif args[2] == 'patch':
     patch = json.loads(pathlib.Path(args[-1]).read_text())
+    if os.environ.get('MOCK_CONFLICT'):
+        secret['metadata']['resourceVersion'] = '21'
+        secret['data']['unrelated'] = 'concurrent change'
+        path.write_text(json.dumps(secret))
     if patch['metadata']['resourceVersion'] != secret['metadata']['resourceVersion']:
         sys.exit('resourceVersion conflict')
     secret['data'].update(patch['data'])
@@ -121,12 +125,14 @@ else:
 ''')
         kubectl.chmod(0o755)
 
-    def invoke(self, *args, tamper=False):
+    def invoke(self, *args, tamper=False, conflict=False):
         import subprocess
         env = {**os.environ, 'PATH': str(self.root) + os.pathsep + os.environ['PATH'],
                'MOCK_SECRET': str(self.state)}
         if tamper:
             env['MOCK_TAMPER'] = '1'
+        if conflict:
+            env['MOCK_CONFLICT'] = '1'
         return subprocess.run(['bash', str(self.script), '--namespace', 'test-namespace',
                                '--secret', 'test-secret', '--backup-dir', str(self.backups), *args],
                               text=True, capture_output=True, env=env)
@@ -147,11 +153,44 @@ else:
         self.assertEqual(self.invoke('remove', 'beta').returncode, 0)
         self.assertEqual(len(list(self.backups.glob('*.json'))), 2)
 
+    def test_rename_last_node_in_one_patch_and_keep_backup(self):
+        import base64
+        before = json.loads(self.state.read_text())
+        result = self.invoke('rename', 'alpha', 'server01')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('alpha -> server01', result.stdout)
+        self.assertNotIn('a' * 64, result.stdout + result.stderr)
+        after = json.loads(self.state.read_text())
+        self.assertEqual(after['metadata']['resourceVersion'], '2')
+        self.assertEqual(json.loads(base64.b64decode(after['data']['tokens.json'])), {'server01': 'a' * 64})
+        self.assertEqual(after['data']['unrelated'], 'preserved')
+        backup, = self.backups.glob('*.json')
+        self.assertEqual(json.loads(backup.read_text()), before)
+        self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o600)
+
+    def test_rename_refuses_existing_target_and_concurrent_update(self):
+        self.assertEqual(self.invoke('add', 'extra', 'b' * 64).returncode, 0)
+        before = json.loads(self.state.read_text())
+        result = self.invoke('rename', 'alpha', 'extra')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('destination node already exists', result.stderr)
+        self.assertEqual(len(list(self.backups.glob('*.json'))), 1)
+        self.assertEqual(json.loads(self.state.read_text()), before)
+        result = self.invoke('rename', 'alpha', 'beta', conflict=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('resourceVersion conflict', result.stderr)
+        after = json.loads(self.state.read_text())
+        self.assertEqual(after['data']['tokens.json'], before['data']['tokens.json'])
+        self.assertEqual(after['data']['unrelated'], 'concurrent change')
+        self.assertEqual(len(list(self.backups.glob('*.json'))), 2)
+
     def test_invalid_operations_do_not_patch_or_create_backup(self):
         before = self.state.read_bytes()
         for args in [('remove', 'alpha'), ('add', 'beta', 'raw-token'),
                      ('add', 'beta', 'a' * 64), ('add', 'alpha', 'b' * 64),
-                     ('add', 'Bad', 'b' * 64), ('remove', 'beta'), ('list', 'extra')]:
+                     ('add', 'Bad', 'b' * 64), ('remove', 'beta'), ('list', 'extra'),
+                     ('rename', 'alpha', 'Bad'), ('rename', 'missing', 'beta'),
+                     ('rename', 'alpha', 'alpha'), ('rename', 'alpha')]:
             with self.subTest(args=args):
                 self.assertNotEqual(self.invoke(*args).returncode, 0)
                 self.assertEqual(self.state.read_bytes(), before)
