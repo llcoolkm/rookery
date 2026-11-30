@@ -8,9 +8,12 @@ For a planned release, assign its scoped issues and release PR to the version
 milestone. Keep unrelated work outside it. Cross-link the verified release and
 milestone, account for unfinished work, then close the milestone.
 
-When a GitHub Project is linked, add active issues and PRs at intake and update
-their status at handoff and completion. Prefer native automation. Reconcile
-membership during release review. Use the Roadmap for planned dates.
+Track active issues and implementation PRs in the [Rookery project](https://github.com/users/llcoolkm/projects/4).
+Use Todo for planned work and In Progress when work starts. Keep work in review
+or awaiting handoff In Progress and record the next owner and action. Set Done
+when the work is complete. Prefer native automation and use the API to add
+missing items. Reconcile membership at release review. Use the Roadmap for
+planned dates. Keep private operational details in private tracking.
 
 Publish one machine-readable verification receipt per release. Link it from the
 release PR or tracking issue and have release observers use that receipt. Record
