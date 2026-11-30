@@ -299,13 +299,16 @@ class HubTests(unittest.TestCase):
 
     def test_exact_address_queues_offline_and_reply_warns_until_expiry(self):
         self.hub.call('laptop', 'publish', {'sessions': []})
-        request_id = new_request_id()
-        message = self.send(_request_id=request_id)
+        request_id, mid = new_request_id(), uid()
+        message = self.send(id=mid, _request_id=request_id)
         self.assertEqual(message['recipient_state'], 'offline')
         expiry = time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime(message['expires']))
         self.assertIn('mail waits until ' + expiry, message['warning'])
         self.hub.call('server', 'publish', {'sessions': []})
         self.hub.call('laptop', 'publish', {'sessions': [self.b]})
+        replayed = self.send(id=mid, _request_id=request_id)
+        self.assertEqual(replayed['recipient_state'], 'online')
+        self.assertNotIn('warning', replayed)
         reply = self.hub.call('laptop', 'reply', {'actor': self.bk, 'message_id': message['id'],
                                                   'body': 'reply', 'id': uid()})
         self.assertEqual(reply['recipient'], self.ak)

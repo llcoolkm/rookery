@@ -566,10 +566,8 @@ class Hub:
                         if db.total_changes != before:
                             self._capacity(db, 0, reserve=False)
                         if "_message" in result:
-                            message = self._message(db, result.pop("_message"))
-                            if "recipient_state" not in result:  # pre-upgrade request
-                                return self._send_result(db, message, now, False)
-                            return {**message, **result}
+                            message = self._message(db, result["_message"])
+                            return self._send_result(db, message, now, result.get("alias_used", False))
                         return result
                     per_node = MAX_REQUESTS_PER_NODE - (MAX_REQUESTS_PER_NODE // 5 if op in ADMISSIONS else 0)
                     total = MAX_REQUESTS - (MAX_REQUESTS // 5 if op in ADMISSIONS else 0)
@@ -580,9 +578,9 @@ class Hub:
                 if rid is not None:
                     cached = result
                     if op in {"send", "reply"}:
-                        cached = {"_message": result["id"], "recipient_state": result["recipient_state"]}
-                        if "warning" in result:
-                            cached["warning"] = result["warning"]
+                        cached = {"_message": result["id"]}
+                        if ALIAS_WARNING in result.get("warning", ""):
+                            cached["alias_used"] = True
                     db.execute("INSERT INTO requests VALUES (?,?,?,?)", (node, rid, binding, encoded(cached)))
                     if expires is not None:
                         db.execute("INSERT INTO request_expiry VALUES (?,?,?)", (node, rid, expires))
@@ -783,14 +781,14 @@ class Hub:
                 raise Error("only original recipient can reply")
             mid, ttl = canonical_id(data["id"]), integer(data.get("ttl", SEND_TTL), 1, 86400)
             old = db.execute("SELECT binding,data,selector FROM messages WHERE id=?", (mid,)).fetchone()
-            selector = None if parent else [data["to"], data.get("provider")]
+            selector = None if parent else {"to": data["to"], "provider": data.get("provider")}
             previous = json.loads(old["selector"]) if old and old["selector"] else None
             if parent:
                 recipient, alias_used = parent["sender"], False
-            elif previous and previous[:2] == selector:
+            elif previous and previous["selector"] == selector:
                 # A retry of an accepted selector keeps its original UUID, even
                 # after rename, disconnect, or reassignment of that visible name.
-                recipient, alias_used = json.loads(old["data"])["recipient"], previous[2]
+                recipient, alias_used = json.loads(old["data"])["recipient"], previous["alias_used"]
             else:
                 recipient, alias_used = self._resolve(db, data["to"], now, caller=node, provider=data.get("provider"))
             # Answering a reply is a follow-up: a new ask in the same thread.
@@ -832,7 +830,9 @@ class Hub:
             if db.execute("SELECT COUNT(*) FROM messages WHERE recipient_node=? AND status IN ('pending','read','dispatching')", (address(recipient)[0],)).fetchone()[0] >= self.pending_limit:
                 raise Overloaded("recipient pending-message quota reached")
             self._capacity(db, len(encoded(message).encode()) * 4 + 8192)
-            bound_selector = encoded([*selector, alias_used]) if selector and selector[0] != recipient else None
+            bound_selector = None
+            if selector and selector["to"] != recipient:
+                bound_selector = encoded({"selector": selector, "alias_used": alias_used})
             db.execute("INSERT INTO messages(id,sender_node,recipient_node,status,expires,updated,binding,data,selector) "
                        "VALUES (?,?,?,?,?,?,?,?,?)",
                        (mid, node, address(recipient)[0], "pending", message["expires"], now, digest,
