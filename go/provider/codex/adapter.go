@@ -229,14 +229,32 @@ type Thread struct {
 		Type  string            `json:"type"`
 		Flags []json.RawMessage `json:"activeFlags"`
 	} `json:"status"`
-	Accept bool `json:"canAcceptDirectInput"`
+	Accept       *bool           `json:"canAcceptDirectInput"`
+	ThreadSource string          `json:"threadSource"`
+	Source       json.RawMessage `json:"source"`
+}
+
+func (t Thread) publishable() bool {
+	if t.Status.Type == "notLoaded" {
+		return false
+	}
+	if strings.TrimSpace(t.Name) != "" || t.Accept == nil || *t.Accept || t.ThreadSource == "subagent" {
+		return true
+	}
+	// Earlier app servers expose the subagent origin only in the structured source.
+	var source map[string]json.RawMessage
+	if json.Unmarshal(t.Source, &source) != nil {
+		return false
+	}
+	_, subagent := source["subAgent"]
+	return subagent
 }
 
 func Normalize(t Thread) core.Session {
 	status := "unknown"
 	switch t.Status.Type {
 	case "idle", "systemError":
-		if t.Accept {
+		if t.Accept != nil && *t.Accept {
 			status = "idle"
 		}
 	case "active":
@@ -332,7 +350,7 @@ func (a *Adapter) Discover(ctx context.Context) (rowsOut []core.Session, discove
 			if reply.Thread.ID != id {
 				return nil, errDiscovery
 			}
-			if reply.Thread.Status.Type == "notLoaded" {
+			if !reply.Thread.publishable() {
 				continue
 			}
 			row := Normalize(reply.Thread)

@@ -109,8 +109,8 @@ runs on the Python hub host or through the Kubernetes script.
 
    ```sh
    rookery --state-dir /path/to/state list
-   rookery --state-dir /path/to/state enroll alpha/claude:CLAUDE_SESSION_UUID --alias claude
-   rookery --state-dir /path/to/state enroll alpha/codex:CODEX_SESSION_UUID --alias codex
+   rookery --state-dir /path/to/state enroll alpha/claude:CLAUDE_SESSION_UUID
+   rookery --state-dir /path/to/state enroll alpha/codex:CODEX_SESSION_UUID
    ```
 
    Replace the uppercase UUID placeholders with IDs from discovery. Codex needs
@@ -157,7 +157,7 @@ Install the wheel with uv, selecting the interpreter explicitly.
 earlier in PATH may be older:
 
 ```sh
-uv tool install --python /usr/bin/python3 ./rookery_agents-0.3.5-py3-none-any.whl
+uv tool install --python /usr/bin/python3 ./rookery_agents-0.4.0-py3-none-any.whl
 ```
 
 For a dedicated environment instead of `uv tool`:
@@ -165,7 +165,7 @@ For a dedicated environment instead of `uv tool`:
 ```sh
 uv venv --python /usr/bin/python3 "$HOME/.local/share/rookery/venv"
 uv pip install --python "$HOME/.local/share/rookery/venv/bin/python" \
-  ./rookery_agents-0.3.5-py3-none-any.whl
+  ./rookery_agents-0.4.0-py3-none-any.whl
 export PATH="$HOME/.local/share/rookery/venv/bin:$PATH"
 ```
 
@@ -284,32 +284,38 @@ Python installations or runtime state.
 
 ## Session setup
 
-Discover sessions with `rookery list`, enroll on the owning computer, and choose
-an alias:
+Use `rookery list` to find online sessions. Each entry shows its visible name,
+node/provider and short ID. The full key is available for exact addressing.
+Use `rookery list --all` or MCP `peers` with `{"all":true}` to include offline
+entries. Enroll a session on its owning computer:
 
 ```sh
-rookery enroll claude:EXACT_SESSION_UUID --alias reviewer
+rookery enroll claude:EXACT_SESSION_UUID
 ```
 
-Address sessions on other computers by qualified alias, such as
-`alpha/reviewer`. Native delivery is pinned to the enrolled process. When an
-enrolled session is resumed in a new process, its helper sees the same UUID and
-the hub re-pins the enrollment to the new process, keeping its alias. A UUID held
-by two live processes at once is left out of native discovery. `rookery list`
-reports `enrollment_current: false` and a `delivery_blocker` while an enrollment
-is stale.
-
-To move an alias from a closed session to a replacement:
+To send to the online Claude session named `reviewer` on `alpha`:
 
 ```sh
-rookery disable codex:OLD_SESSION_UUID
-rookery clear-alias codex:OLD_SESSION_UUID
-rookery enroll codex:NEW_SESSION_UUID --alias author
+rookery --as codex:EXACT_THREAD_UUID send --to alpha/reviewer --provider claude --body 'Ready for review.'
 ```
 
-`clear-alias` accepts only an exact session address and works while the old
-session is offline or disabled. It changes neither enrollment nor message
-history. Disabling alone keeps the alias.
+A bare name searches across nodes. A qualified provider shorthand such as
+`alpha/codex` selects among online enrolled sessions on that node. When
+several match, use the candidate list to confirm the intended session. A full
+`node/provider:uuid` continues to accept mail while the enrollment is offline.
+The send result includes the recipient state and warns when mail must wait
+until the session returns or the message expires.
+
+In 0.4.0, the hub moves old aliases into a compatibility lookup. Alias-based
+addressing, `enroll --alias` and `clear-alias` are deprecated and scheduled
+for removal in the next release. Transition scripts to exact keys and use the
+visible session name for interactive sends. Legacy aliases resolve only to
+online enrolled sessions.
+
+Native delivery is pinned to the enrolled process. When the helper sees the
+same UUID resume, the hub re-pins the enrollment. Native discovery omits a
+UUID held by two live processes. A stale enrollment has
+`enrollment_current: false` and a `delivery_blocker`.
 
 ### Automatic enrollment
 
@@ -320,8 +326,8 @@ rookery auto-enroll on      # or off
 With `auto-enroll on`, the helper enrolls every session it discovers on this
 node, so a new session can send and receive from its first turn without a manual
 `enroll`. It is off by default and applies from the helper's next discovery; no
-restart is needed. Auto-enrolled sessions have no alias: peers see their name
-and full address, and `rookery enroll ADDRESS --alias NAME` still names one.
+restart is needed. Peers see each enrolled session
+under its visible name and full address.
 `rookery disable` is recorded by the hub, and a disabled session is never
 auto-enrolled again; an explicit `enroll` lifts it. `rookery doctor` shows the
 setting as `auto_enroll`.
@@ -329,8 +335,8 @@ setting as `auto_enroll`.
 ### Session cleanup
 
 The hub forgets a session that no helper has published for seven days, enrolled
-or not, so finished conversations do not fill `peers`. It keeps a session with
-an alias and a session that was explicitly disabled. A forgotten session that
+or not, so finished conversations do not fill `peers`. It preserves explicitly
+disabled sessions. A forgotten session that
 returns is discovered again (and auto-enrolled, if that is on). Message history
 is unaffected.
 
@@ -616,9 +622,9 @@ sudo systemctl enable --now rookery-hub.service
 
 The repository's Dockerfile builds a hub image that runs as UID 10001 with a
 volume at `/data`; release builds publish it as `ghcr.io/llcoolkm/rookery`.
-Tags are the release versions with a `v` prefix, such as `v0.3.5`; there is no
+Tags are the release versions with a `v` prefix, such as `v0.4.0`; there is no
 `latest` tag. Pin a version, and preferably the digest
-(`ghcr.io/llcoolkm/rookery:v0.3.5@sha256:...`), so an update is a deliberate
+(`ghcr.io/llcoolkm/rookery:v0.4.0@sha256:...`), so an update is a deliberate
 change. Inside the container the listeners must bind all interfaces; publish
 them on the host's loopback only:
 
@@ -629,7 +635,7 @@ docker run -d --name rookery-hub --restart unless-stopped \
   -v rookery-hub-data:/data \
   -v /etc/rookery-hub/tokens.json:/run/rookery/tokens.json:ro \
   -p 127.0.0.1:8787:8787 -p 127.0.0.1:8788:8788 \
-  ghcr.io/llcoolkm/rookery:v0.3.5 \
+  ghcr.io/llcoolkm/rookery:v0.4.0 \
   hub serve --db /data/state/hub.sqlite3 --tokens /run/rookery/tokens.json \
   --listen 0.0.0.0:8787 --metrics-listen 0.0.0.0:8788
 ```

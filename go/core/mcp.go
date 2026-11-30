@@ -128,8 +128,8 @@ func MCPTools() []map[string]any {
 	text := map[string]any{"type": "string"}
 	boolean := map[string]any{"type": "boolean"}
 	return []map[string]any{
-		tool("peers", "List enrolled peers and their availability.", nil, nil, true),
-		tool("send", "Send work within existing user-authorized delegation, or information.", map[string]any{"to": text, "body": text, "kind": map[string]any{"type": "string", "enum": []string{"ask", "inform"}, "default": "ask"}, "ttl": map[string]any{"type": "integer", "minimum": 1, "maximum": 86400, "default": SendTTL}, "verbose": boolean}, []string{"to", "body"}, false),
+		tool("peers", "List enrolled online peers by session name. Set all to include offline sessions.", map[string]any{"all": boolean}, nil, true),
+		tool("send", "Send work within existing user-authorized delegation, or information. Address an online peer by [node/]name with optional provider, or use its exact key for offline mail.", map[string]any{"to": text, "provider": text, "body": text, "kind": map[string]any{"type": "string", "enum": []string{"ask", "inform"}, "default": "ask"}, "ttl": map[string]any{"type": "integer", "minimum": 1, "maximum": 86400, "default": SendTTL}, "verbose": boolean}, []string{"to", "body"}, false),
 		tool("reply", "Reply to a received ask, or answer a reply with one follow-up ask in the same thread; do not create acknowledgment loops.", map[string]any{"message_id": text, "body": text, "verbose": boolean}, []string{"message_id", "body"}, false),
 		tool("inbox", "Fetch open peer messages and suppress later native delivery of pending messages. Already-read rows omit the body unless include_read is set. Set peek for non-consuming inspection.", map[string]any{"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "default": 20}, "peek": boolean, "include_read": boolean}, nil, false),
 		tool("status", "Inspect messaging health or the delivery state of one message.", map[string]any{"message_id": text, "verbose": boolean}, nil, true),
@@ -315,7 +315,7 @@ func (s *MCP) Handle(ctx context.Context, raw any) map[string]any {
 	return map[string]any{"jsonrpc": "2.0", "id": id, "result": result}
 }
 
-var clientOrder = []string{"id", "request_id", "sender", "recipient", "kind", "body", "status", "received_by_host", "read_at", "detail", "reply_id", "in_reply_to", "followup_id", "expires"}
+var clientOrder = []string{"id", "request_id", "sender", "recipient", "kind", "body", "status", "received_by_host", "read_at", "detail", "reply_id", "in_reply_to", "followup_id", "expires", "recipient_state", "warning"}
 
 func orderedMap(m map[string]any, preferred []string) ordered {
 	out := ordered{}
@@ -421,22 +421,16 @@ func (s *MCP) invoke(ctx context.Context, params map[string]any, name string, ar
 				if !truthy(status) {
 					status = "unknown"
 				}
-				online, present := p["online"].(bool)
-				if present && !online {
+				online, _ := p["online"].(bool)
+				if !online {
 					status = "unknown"
 				}
-				row := ordered{{"key", p["key"]}, {"status", status}}
-				if present && !online {
+				if args["all"] != true && !online {
+					continue
+				}
+				row := ordered{{"display", peerDisplay(p)}, {"key", p["key"]}, {"status", status}}
+				if !online {
 					row = append(row, field{"online", false})
-				}
-				key, _ := p["key"].(string)
-				display := p["name"]
-				parts := strings.SplitN(key, ":", 2)
-				if truthy(display) && !(len(parts) == 2 && display == parts[1]) {
-					row = append(row, field{"name", display})
-				}
-				if truthy(p["alias"]) {
-					row = append(row, field{"alias", p["alias"]})
 				}
 				sessions = append(sessions, row)
 			}

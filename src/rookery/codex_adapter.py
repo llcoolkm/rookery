@@ -133,8 +133,17 @@ def discover() -> list[dict]:
                 thread = proxy.call('thread/read', {'threadId': thread_id, 'includeTurns': False})['thread']
                 if thread.get('id') != thread_id:
                     raise AdapterError('Codex returned a mismatched thread identity')
-                if thread.get('status', {}).get('type') != 'notLoaded':
-                    sessions.append(normalize(thread))
+                if thread.get('status', {}).get('type') == 'notLoaded':
+                    continue
+                # Subagents can originate mail or poll their inbox even when
+                # their parent is the only session that can give them input.
+                source = thread.get('source')
+                subagent = (thread.get('threadSource') == 'subagent'
+                            or isinstance(source, dict) and 'subAgent' in source)
+                if (not (thread.get('name') or '').strip()
+                        and thread.get('canAcceptDirectInput') is False and not subagent):
+                    continue
+                sessions.append(normalize(thread))
             cursor = result.get('nextCursor')
             if not cursor:
                 return sessions

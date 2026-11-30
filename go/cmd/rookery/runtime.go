@@ -30,7 +30,7 @@ type arguments struct {
 
 func parse(args []string) (arguments, error) {
 	a := arguments{options: map[string]string{}}
-	bools := map[string]bool{"once": true, "peek": true, "allow-http-loopback": true, "apply": true, "accept-inbound": true, "dry-run": true, "detach": true, "receipt": true, "status": true, "foreground": true, "agy-ready": true}
+	bools := map[string]bool{"once": true, "all": true, "peek": true, "allow-http-loopback": true, "apply": true, "accept-inbound": true, "dry-run": true, "detach": true, "receipt": true, "status": true, "foreground": true, "agy-ready": true}
 	values := map[string]bool{"state-dir": true, "as": true, "node": true, "url": true, "token-file": true, "provider": true, "session": true, "to": true, "body": true, "kind": true, "ttl": true, "id": true, "limit": true, "alias": true, "pid": true, "name": true, "backend": true, "executable": true, "user": true, "path": true, "timeout": true, "session-allowlist": true, "conversation": true, "watch": true}
 	for i := 0; i < len(args); i++ {
 		s := args[i]
@@ -324,6 +324,9 @@ func runPlatform(ctx context.Context, args []string) (any, error) {
 	}
 	switch a.command {
 	case "send", "reply":
+		if provider, ok := a.options["provider"]; ok && a.command == "send" {
+			params["provider"] = provider
+		}
 		if _, ok := params["body"]; !ok {
 			return nil, errors.New("--body required")
 		}
@@ -346,7 +349,12 @@ func runPlatform(ctx context.Context, args []string) (any, error) {
 			return nil, errors.New("target required")
 		}
 		params["target"] = a.pos(0)
-	case "inbox", "list", "health":
+		if _, alias := a.options["alias"]; alias || a.command == "clear-alias" {
+			fmt.Fprintln(os.Stderr, "rookery: aliases are deprecated; use the session name")
+		}
+	case "list", "peers":
+		params["all"] = a.options["all"] == "true"
+	case "inbox", "health":
 	case "sessions":
 		return nil, showSessions(ctx, client, a)
 	case "doctor":

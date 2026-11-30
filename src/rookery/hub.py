@@ -25,7 +25,7 @@ import uuid
 from urllib.parse import parse_qs
 
 from .core import Error, MAX_BYTES, MAX_HOPS, MAX_REQUEST, SEND_TTL
-from .common import NODE, address, canonical_id, owned
+from .common import NODE, PROVIDER, address, canonical_id, owned
 from .request_ids import CLOCK_SKEW, REQUEST_WINDOW, request_created
 
 RETENTION = 7 * 86400
@@ -37,6 +37,7 @@ FRESH = 60
 DISPATCH_TIMEOUT = 90
 TERMINAL = {"submitted", "uncertain", "failed", "acknowledged", "replied", "expired", "cancelled"}
 MUTATIONS = {"enroll", "disable", "clear-alias", "send", "reply", "ack", "read", "received", "result", "reconcile"}
+ALIAS_WARNING = "Aliases are deprecated; use the visible session name or exact address."
 ALIAS = re.compile(r"[a-z][a-z0-9_-]{0,63}\Z")
 SESSION_TEXT_LIMITS = {"waiting_for": 128, "tmux": 128, "cwd": 512}
 SESSION_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -197,6 +198,9 @@ class Hub:
                         enrolled INTEGER NOT NULL DEFAULT 0,enrollment TEXT,live INTEGER NOT NULL DEFAULT 1,updated REAL NOT NULL,
                         UNIQUE(node,alias));
                     CREATE INDEX IF NOT EXISTS sessions_node ON sessions(node,enrolled);
+                    CREATE TABLE IF NOT EXISTS legacy_aliases(
+                        key TEXT PRIMARY KEY REFERENCES sessions(key) ON DELETE CASCADE,
+                        node TEXT NOT NULL,alias TEXT NOT NULL,UNIQUE(node,alias));
                     CREATE TABLE IF NOT EXISTS messages(
                         seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE,
                         sender_node TEXT NOT NULL,recipient_node TEXT NOT NULL,status TEXT NOT NULL,
@@ -230,6 +234,16 @@ class Hub:
                     raise Unavailable("hub database failed integrity check")
                 db.execute("BEGIN IMMEDIATE")
                 db.execute("INSERT OR IGNORE INTO metadata VALUES ('legacy_request_deadline',?)", (str(time.time() + REQUEST_WINDOW),))
+                if "selector" not in {row["name"] for row in db.execute("PRAGMA table_info(messages)")}:
+                    db.execute("ALTER TABLE messages ADD COLUMN selector TEXT")
+                # Keep old selectors usable for the transition release without
+                # retaining their sessions or advertising aliases in the directory.
+                if db.execute("SELECT 1 FROM metadata WHERE key='aliases_retired'").fetchone() is None:
+                    db.execute("INSERT INTO legacy_aliases SELECT key,node,alias FROM sessions WHERE alias IS NOT NULL")
+                    cleared = db.execute("UPDATE sessions SET alias=NULL WHERE alias IS NOT NULL").rowcount
+                    db.execute("INSERT INTO metadata VALUES ('aliases_retired','1')")
+                    if cleared:
+                        self._emit(db, ("*",), "directory", {"changed": True})
                 deadline = float(db.execute("SELECT value FROM metadata WHERE key='legacy_request_deadline'").fetchone()[0])
                 # Old executables may have inserted records without an expiry.
                 # Add one without renewing the original migration grace period.
@@ -254,6 +268,7 @@ class Hub:
             raise Unavailable("hub is closed")
         db = sqlite3.connect(self.path, timeout=5)
         db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA synchronous=FULL")
         db.execute("PRAGMA busy_timeout=5000")
         db.execute("PRAGMA wal_autocheckpoint=128")
@@ -357,10 +372,10 @@ class Hub:
         db.execute("DELETE FROM requests WHERE (node,id) IN (SELECT node,id FROM request_expiry WHERE expires<=?)", (now,))
         db.execute("DELETE FROM request_expiry WHERE expires<=?", (now,))
         # Sessions unseen for the retention period are forgotten, enrolled or
-        # not, so finished conversations do not fill the directory. Kept: an
-        # alias (an operator's name for it) and an explicit disable. Messages
+        # not, so finished conversations do not fill the directory. Keep
+        # explicit disables across rediscovery. Messages
         # retain their own routing identity and permanent ID binding.
-        db.execute("DELETE FROM sessions WHERE alias IS NULL AND updated<? AND "
+        db.execute("DELETE FROM sessions WHERE updated<? AND "
                    "(enrolled=1 OR enrollment IS NULL OR json_extract(enrollment,'$.disabled') IS NULL)", (now - RETENTION,))
         db.execute("DELETE FROM nodes WHERE updated<? AND NOT EXISTS (SELECT 1 FROM sessions WHERE sessions.node=nodes.node)", (now - RETENTION,))
 
@@ -388,27 +403,78 @@ class Hub:
         if disabled:
             raise Error(f"this session ({key}) was disabled by the operator; ask the user to re-enroll it")
         raise Error(f"this session ({key}) is not enrolled; ask the user to run "
-                    f"`rookery enroll {key} --alias <name>`, or `rookery auto-enroll on` for this node")
+                    f"`rookery enroll {key}`, or `rookery auto-enroll on` for this node")
 
     @staticmethod
-    def _resolve(db, selector, *, owner=None):
-        if not isinstance(selector, str):
-            raise Error("recipient must be an address or alias")
+    def _resolve(db, selector, now, *, caller, provider=None, local=False):
+        if not isinstance(selector, str) or not selector:
+            raise Error("recipient must be a session name or address")
+        if provider is not None and (not isinstance(provider, str) or not PROVIDER.fullmatch(provider)):
+            raise Error("invalid provider filter")
         try:
-            address(selector)
-            return selector
+            _, exact_provider, _ = address(selector)
         except Error:
             pass
-        if "/" in selector:
-            where, args = "node=? AND alias=?", selector.split("/", 1)
-        elif owner:
-            where, args = "node=? AND alias=?", (owner, selector)
         else:
-            where, args = "alias=?", (selector,)
-        rows = db.execute("SELECT key FROM sessions WHERE enrolled=1 AND " + where, args).fetchall()
-        if len(rows) != 1:
-            raise Error("alias must identify exactly one enrolled session")
-        return rows[0][0]
+            if provider is not None and provider != exact_provider:
+                raise Error("provider filter does not match the exact address")
+            return selector, False
+
+        scope, sep, name = selector.partition("/")
+        if not sep:
+            name, scope = selector, caller if local else None
+        if local and scope != caller:
+            raise Error("actor or target belongs to another node")
+        shorthand = bool(sep) and (name in {"claude", "codex", "agy"} or db.execute(
+            "SELECT 1 FROM sessions WHERE node=? AND json_extract(data,'$.provider')=? LIMIT 1",
+            (scope, name)).fetchone() is not None)
+        rows = db.execute("""
+            SELECT s.key,s.node,s.data,a.alias FROM sessions s
+            LEFT JOIN legacy_aliases a ON a.key=s.key
+            WHERE s.live=1 AND s.updated BETWEEN ? AND ?
+              AND (? OR s.enrolled=1) AND (? IS NULL OR s.node=?)
+              AND (? IS NULL OR json_extract(s.data,'$.provider')=?)
+            ORDER BY s.key
+        """, (now - FRESH, now, local, scope, scope, provider, provider))
+        matches, aliases = [], []
+        for row in rows:
+            session = json.loads(row["data"])
+            session["name"] = display_session_name(session.get("name"), session["id"])
+            if shorthand:
+                if name == session["provider"]:
+                    matches.append(session)
+            elif name == session["name"]:
+                matches.append(session)
+            elif name == row["alias"]:
+                aliases.append(session)
+        candidates = matches or aliases
+        if len(candidates) == 1:
+            return candidates[0]["key"], not matches
+        if not candidates:
+            raise Error(f"no online session matches {selector!r}")
+        # Respect directory visibility: only the owning node can see cwd.
+        choices = []
+        for session in candidates[:10]:
+            cwd = session.get("cwd") if session["node"] == caller else None
+            cwd_label = repr(cwd) if cwd else "unavailable"
+            choices.append(f"{session['name']!r} · {session['node']}/{session['provider']} · "
+                           f"{session['id'][:8]} · cwd {cwd_label}")
+        if len(candidates) > len(choices):
+            choices.append(f"{len(candidates) - len(choices)} more (narrow by node or provider)")
+        raise Error(f"ambiguous recipient {selector!r}: " + "; ".join(choices))
+
+    @staticmethod
+    def _send_result(db, message, now, alias_used):
+        row = db.execute("SELECT live,updated FROM sessions WHERE key=?", (message["recipient"],)).fetchone()
+        online = row is not None and row["live"] and 0 <= now - row["updated"] <= FRESH
+        result = {**message, "recipient_state": "online" if online else "offline"}
+        warnings = [ALIAS_WARNING] if alias_used else []
+        if not online and message["status"] not in TERMINAL:
+            expiry = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(message["expires"]))
+            warnings.append(f"Recipient is offline; mail waits until {expiry}.")
+        if warnings:
+            result["warning"] = " ".join(warnings)
+        return result
 
     @staticmethod
     def _recipient_state(db, key, now):
@@ -499,7 +565,12 @@ class Hub:
                         result = json.loads(old["result"])
                         if db.total_changes != before:
                             self._capacity(db, 0, reserve=False)
-                        return self._message(db, result["_message"]) if "_message" in result else result
+                        if "_message" in result:
+                            message = self._message(db, result.pop("_message"))
+                            if "recipient_state" not in result:  # pre-upgrade request
+                                return self._send_result(db, message, now, False)
+                            return {**message, **result}
+                        return result
                     per_node = MAX_REQUESTS_PER_NODE - (MAX_REQUESTS_PER_NODE // 5 if op in ADMISSIONS else 0)
                     total = MAX_REQUESTS - (MAX_REQUESTS // 5 if op in ADMISSIONS else 0)
                     if (db.execute("SELECT COUNT(*) FROM requests WHERE node=?", (node,)).fetchone()[0] >= per_node
@@ -507,7 +578,11 @@ class Hub:
                         raise Overloaded("hub request-identity quota reached; operation was not accepted")
                 result = self._call(db, node, op, data)
                 if rid is not None:
-                    cached = {"_message": result["id"]} if op in {"send", "reply"} else result
+                    cached = result
+                    if op in {"send", "reply"}:
+                        cached = {"_message": result["id"], "recipient_state": result["recipient_state"]}
+                        if "warning" in result:
+                            cached["warning"] = result["warning"]
                     db.execute("INSERT INTO requests VALUES (?,?,?,?)", (node, rid, binding, encoded(cached)))
                     if expires is not None:
                         db.execute("INSERT INTO request_expiry VALUES (?,?,?)", (node, rid, expires))
@@ -633,17 +708,21 @@ class Hub:
             # Resolving a friendly alias here could clear the wrong session
             # after another operator has reassigned it.
             key = owned(data["target"], node)
-            row = db.execute("SELECT alias FROM sessions WHERE key=?", (key,)).fetchone()
+            row = db.execute("SELECT a.alias FROM sessions s LEFT JOIN legacy_aliases a USING(key) WHERE s.key=?",
+                             (key,)).fetchone()
             if row is None:
                 raise Error("session has not been discovered")
-            db.execute("UPDATE sessions SET alias=NULL WHERE key=?", (key,))
+            db.execute("DELETE FROM legacy_aliases WHERE key=?", (key,))
             self._emit(db, ("*",), "directory", {"changed": True})
-            return {"target": key, "cleared_alias": row["alias"]}
+            return {"target": key, "cleared_alias": row["alias"], "warning": ALIAS_WARNING}
         if op in {"enroll", "disable"}:
-            key = owned(self._resolve(db, data["target"], owner=node), node)
-            row = db.execute("SELECT * FROM sessions WHERE key=?", (key,)).fetchone()
+            key, alias_used = self._resolve(db, data["target"], now, caller=node, local=True)
+            owned(key, node)
+            row = db.execute("SELECT s.*,a.alias AS legacy_alias FROM sessions s "
+                             "LEFT JOIN legacy_aliases a USING(key) WHERE s.key=?", (key,)).fetchone()
             if row is None:
                 raise Error("session has not been discovered")
+            alias = row["legacy_alias"]
             if op == "disable":
                 # Recorded, so auto-enrolling helpers leave it alone and the
                 # row outlives retention; a later explicit enroll clears it.
@@ -651,14 +730,21 @@ class Hub:
             else:
                 if not row["live"] or not 0 <= now - row["updated"] <= FRESH:
                     raise Error("enrollment requires fresh host discovery")
-                alias = data.get("alias", row["alias"])
+                alias = data.get("alias", alias)
                 if alias is not None and (not isinstance(alias, str) or not ALIAS.fullmatch(alias)):
                     raise Error("alias must be a lowercase name")
-                if alias is not None and db.execute("SELECT 1 FROM sessions WHERE node=? AND alias=? AND key<>?", (node, alias, key)).fetchone():
+                if alias is not None and db.execute("SELECT 1 FROM legacy_aliases WHERE node=? AND alias=? AND key<>?", (node, alias, key)).fetchone():
                     raise Error("alias already belongs to another session")
-                db.execute("UPDATE sessions SET enrolled=1,alias=?,enrollment=? WHERE key=?", (alias, row["data"], key))
+                if "alias" in data:
+                    db.execute("DELETE FROM legacy_aliases WHERE key=?", (key,))
+                    if alias is not None:
+                        db.execute("INSERT INTO legacy_aliases VALUES (?,?,?)", (key, node, alias))
+                db.execute("UPDATE sessions SET enrolled=1,enrollment=? WHERE key=?", (row["data"], key))
             self._emit(db, ("*",), "directory", {"changed": True})
-            return {"enrolled" if op == "enroll" else "disabled": key, "alias": data.get("alias", row["alias"])}
+            result = {"enrolled" if op == "enroll" else "disabled": key, "alias": alias}
+            if alias_used or "alias" in data:
+                result["warning"] = ALIAS_WARNING
+            return result
         if op == "list":
             return {"sessions": self._directory(db, node)}
         if op in {"status", "inbox", "bootstrap"}:
@@ -695,8 +781,18 @@ class Hub:
             parent = self._message(db, data["message_id"]) if op == "reply" else None
             if op == "reply" and (parent is None or parent["recipient"] != actor):
                 raise Error("only original recipient can reply")
-            recipient = parent["sender"] if parent else self._resolve(db, data["to"])
             mid, ttl = canonical_id(data["id"]), integer(data.get("ttl", SEND_TTL), 1, 86400)
+            old = db.execute("SELECT binding,data,selector FROM messages WHERE id=?", (mid,)).fetchone()
+            selector = None if parent else [data["to"], data.get("provider")]
+            previous = json.loads(old["selector"]) if old and old["selector"] else None
+            if parent:
+                recipient, alias_used = parent["sender"], False
+            elif previous and previous[:2] == selector:
+                # A retry of an accepted selector keeps its original UUID, even
+                # after rename, disconnect, or reassignment of that visible name.
+                recipient, alias_used = json.loads(old["data"])["recipient"], previous[2]
+            else:
+                recipient, alias_used = self._resolve(db, data["to"], now, caller=node, provider=data.get("provider"))
             # Answering a reply is a follow-up: a new ask in the same thread.
             followup = parent is not None and parent["kind"] == "reply"
             kind = ("ask" if followup else "reply") if parent else data.get("kind", "ask")
@@ -710,11 +806,10 @@ class Hub:
             immutable = {"sender": actor, "recipient": recipient, "body": body, "kind": kind,
                          "in_reply_to": parent["id"] if parent else None, "ttl": ttl, "requested_expires": deadline}
             digest = hashlib.sha256(encoded(immutable).encode()).hexdigest()
-            old = db.execute("SELECT binding,data FROM messages WHERE id=?", (mid,)).fetchone()
             if old:
                 if old["binding"] != digest:
                     raise Error("message ID already used for different content or target")
-                return json.loads(old["data"])
+                return self._send_result(db, json.loads(old["data"]), now, alias_used)
             self._session(db, actor)
             self._session(db, recipient, recipient=True)
             if actor == recipient or (deadline is not None and deadline <= now):
@@ -737,8 +832,11 @@ class Hub:
             if db.execute("SELECT COUNT(*) FROM messages WHERE recipient_node=? AND status IN ('pending','read','dispatching')", (address(recipient)[0],)).fetchone()[0] >= self.pending_limit:
                 raise Overloaded("recipient pending-message quota reached")
             self._capacity(db, len(encoded(message).encode()) * 4 + 8192)
-            db.execute("INSERT INTO messages(id,sender_node,recipient_node,status,expires,updated,binding,data) VALUES (?,?,?,?,?,?,?,?)",
-                       (mid, node, address(recipient)[0], "pending", message["expires"], now, digest, encoded(message)))
+            bound_selector = encoded([*selector, alias_used]) if selector and selector[0] != recipient else None
+            db.execute("INSERT INTO messages(id,sender_node,recipient_node,status,expires,updated,binding,data,selector) "
+                       "VALUES (?,?,?,?,?,?,?,?,?)",
+                       (mid, node, address(recipient)[0], "pending", message["expires"], now, digest,
+                        encoded(message), bound_selector))
             self._emit(db, (node, address(recipient)[0]), "message", message)
             if followup:
                 parent.update(followup_id=mid)
@@ -746,7 +844,7 @@ class Hub:
             elif parent:
                 parent.update(status="replied", reply_id=mid)
                 self._save(db, parent)
-            return message
+            return self._send_result(db, message, now, alias_used)
         if op == "read":
             actor = owned(data["actor"], node)
             self._session(db, actor)

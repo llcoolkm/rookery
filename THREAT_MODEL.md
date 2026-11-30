@@ -125,15 +125,15 @@ Byte admission also reserves the smaller of 16 MiB and 20% of the configured
 budget for completion. Capacity checks include metadata changes and WAL size;
 these reserves do not guarantee unlimited completion or availability under load.
 Session metadata is capped at 512 identities per node and 4,096 overall, with at
-most 128 nodes. Sessions without an alias become eligible for pruning after seven
-days without an update, enrolled or not; aliased and explicitly disabled sessions
-are preserved. A node with `auto-enroll on` enrolls every session it discovers:
+most 128 nodes. Sessions become eligible for pruning after seven days without an update.
+The hub preserves explicitly disabled sessions so auto-enrollment respects the
+operator’s decision. A node with `auto-enroll on` enrolls every session it discovers:
 each becomes reachable by every token holder, as an explicit enrollment would.
 This grants nothing beyond what the node token already allows.
 At the session cap, the hub continues to refresh existing advertised sessions
 and the node heartbeat, but refuses new session identities. The helper reports
-those refusals through its health diagnostics. Disable and clear aliases from
-obsolete sessions to make them eligible for retention cleanup.
+those refusals through its health diagnostics. Unused compatibility aliases disappear when the
+hub prunes their sessions.
 
 New clients use UUIDv7 request identities with a seven-day validity window from
 their embedded creation time. IDs more than five minutes ahead of the hub clock

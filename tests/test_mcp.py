@@ -63,7 +63,7 @@ class MCPTests(unittest.TestCase):
     def test_argument_validation_rejects_before_any_client_call(self):
         valid = {"send": {"to": "x", "body": "ok"}, "reply": {"message_id": "m", "body": "ok"},
                  "status": {"message_id": "m"}, "inbox": {}, "peers": {}}
-        strings = {"send": ("to", "body"), "reply": ("message_id", "body"), "status": ("message_id",)}
+        strings = {"send": ("to", "body", "provider"), "reply": ("message_id", "body"), "status": ("message_id",)}
         bad_strings = ("", " ", "\n\t", "x" * 16385, 1, None, True, ["x"], {"x": 1})
         cases = [(tool, {**valid[tool], field: bad}) for tool, fields in strings.items()
                  for field in fields for bad in bad_strings]
@@ -77,7 +77,7 @@ class MCPTests(unittest.TestCase):
                   ("inbox", {"peek": 1}), ("inbox", {"include_read": "yes"}), ("inbox", {"verbose": True}),
                   ("send", {**valid["send"], "verbose": 1}), ("reply", {**valid["reply"], "verbose": None}),
                   ("status", {"message_id": "m", "verbose": "true"}), ("status", {"include_read": True}),
-                  ("peers", {"verbose": True})]
+                  ("peers", {"verbose": True}), ("peers", {"all": 1})]
         for tool, arguments in cases:
             with self.subTest(tool=tool, arguments=str(arguments)[:80]):
                 response = self.request("tools/call", {"name": tool, "arguments": arguments})
@@ -213,7 +213,7 @@ class MCPTests(unittest.TestCase):
             {'key': 'server/codex:two', 'name': 'Two', 'enrolled': False}], 'stale': False}
         response = self.request('tools/call', {'name': 'peers'})
         value = json.loads(response['result']['content'][0]['text'])
-        self.assertEqual(value, {'sessions': [{'key': 'server/codex:one', 'status': 'unknown', 'name': 'One'}], 'stale': False})
+        self.assertEqual(value, {'sessions': [{'display': 'One · server/codex · one', 'key': 'server/codex:one', 'status': 'unknown'}], 'stale': False})
         self.client.status.return_value = {'connected': True}
         self.client.identity.return_value = 'server/codex:one'
         response = self.request('tools/call', {'name': 'status'})
@@ -300,13 +300,14 @@ class MCPTests(unittest.TestCase):
             {'key': 'laptop/agy:three', 'name': 'three', 'status': 'idle', 'online': False, 'enrolled': True},
             {'key': 'laptop/agy:four', 'enrolled': True},
             {'key': 'laptop/agy:five', 'status': '', 'online': True, 'enrolled': True}], 'stale': False}
-        value = self.call('peers')
+        value = self.call('peers', {'all': True})
+        self.client.peers.assert_called_once_with(all=True)
         self.assertEqual(value, {'sessions': [
-            {'key': f'server/claude:{uid}', 'status': 'idle'},
-            {'key': 'laptop/codex:two', 'status': 'busy', 'name': 'Reviewer', 'alias': 'rev'},
-            {'key': 'laptop/agy:three', 'status': 'unknown', 'online': False},
-            {'key': 'laptop/agy:four', 'status': 'unknown'},
-            {'key': 'laptop/agy:five', 'status': 'unknown'}], 'stale': False})
+            {'display': '65b87213 · server/claude · 65b87213', 'key': f'server/claude:{uid}', 'status': 'idle'},
+            {'display': 'Reviewer · laptop/codex · two', 'key': 'laptop/codex:two', 'status': 'busy'},
+            {'display': 'three · laptop/agy · three', 'key': 'laptop/agy:three', 'status': 'unknown', 'online': False},
+            {'display': 'four · laptop/agy · four', 'key': 'laptop/agy:four', 'status': 'unknown', 'online': False},
+            {'display': 'five · laptop/agy · five', 'key': 'laptop/agy:five', 'status': 'unknown'}], 'stale': False})
 
     def test_stale_peer_directory_stays_stale_and_unknown(self):
         from rookery.client import Client
@@ -318,8 +319,9 @@ class MCPTests(unittest.TestCase):
                     {"key": "test/codex:one", "name": "one", "status": "idle", "online": True, "enrolled": True}]}, handle)
             self.server = Server(Client(directory, actor="test/codex:00000000-0000-4000-8000-000000000001"))
             self.request("initialize", {"protocolVersion": "2025-06-18"})
-            value = self.call("peers")
-        self.assertEqual(value, {"sessions": [{"key": "test/codex:one", "status": "unknown", "online": False}],
+            self.assertEqual(self.call("peers"), {"sessions": [], "stale": True})
+            value = self.call("peers", {"all": True})
+        self.assertEqual(value, {"sessions": [{"display": "one · test/codex · one", "key": "test/codex:one", "status": "unknown", "online": False}],
                                  "stale": True})
         self.client.peers.return_value = {"sessions": [], "detail": "helper has not connected yet"}
         self.server = Server(self.client)

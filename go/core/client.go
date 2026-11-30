@@ -177,7 +177,7 @@ func (c *Client) Request(ctx context.Context, op string, input map[string]any, t
 }
 func Compact(value map[string]any) map[string]any {
 	out := map[string]any{}
-	for _, k := range []string{"id", "request_id", "sender", "recipient", "kind", "body", "status", "received_by_host", "read_at", "detail", "reply_id", "in_reply_to", "followup_id", "expires"} {
+	for _, k := range []string{"id", "request_id", "sender", "recipient", "kind", "body", "status", "received_by_host", "read_at", "detail", "reply_id", "in_reply_to", "followup_id", "expires", "recipient_state", "warning"} {
 		if v, ok := value[k]; ok {
 			out[k] = v
 		}
@@ -230,6 +230,9 @@ func (c *Client) Invoke(ctx context.Context, op string, args map[string]any) (an
 		d := map[string]any{"actor": actor, "id": id, "body": args["body"], "ttl": ttl}
 		if op == "send" {
 			d["to"] = args["to"]
+			if provider, ok := args["provider"]; ok {
+				d["provider"] = provider
+			}
 			d["kind"] = stringArg(args, "kind", "ask")
 		} else {
 			d["message_id"] = args["message_id"]
@@ -343,19 +346,39 @@ func (c *Client) Invoke(ctx context.Context, op string, args map[string]any) (an
 		updated, _ := out["updated"].(float64)
 		stale := seconds()-updated > 45
 		out["stale"] = stale
-		if stale {
-			rows, _ := out["sessions"].([]any)
-			for _, row := range rows {
-				if r, ok := row.(map[string]any); ok {
-					r["online"] = false
-					r["status"] = "unknown"
-				}
+		rows, _ := out["sessions"].([]any)
+		visible := make([]any, 0, len(rows))
+		for _, row := range rows {
+			r, ok := row.(map[string]any)
+			if !ok {
+				continue
 			}
+			if stale {
+				r["online"] = false
+				r["status"] = "unknown"
+			}
+			if args["all"] != true && r["online"] != true {
+				continue
+			}
+			r["display"] = peerDisplay(r)
+			visible = append(visible, r)
 		}
+		out["sessions"] = visible
 		return out, nil
 	}
 	return nil, errors.New("unknown operation")
 }
+func peerDisplay(row map[string]any) string {
+	key, _ := row["key"].(string)
+	address, id, _ := strings.Cut(key, ":")
+	shortID := id[:min(8, len(id))]
+	name := stringArg(row, "name", "")
+	if name == "" || name == id {
+		name = shortID
+	}
+	return name + " · " + address + " · " + shortID
+}
+
 func stringArg(m map[string]any, key, def string) string {
 	v, ok := m[key].(string)
 	if !ok {

@@ -14,7 +14,7 @@ Rookery does not start agents, reopen closed conversations, type into terminals,
 or grant permission to do the work described in a message.
 
 > [!WARNING]
-> **Experimental.** Rookery 0.3.5 is alpha software. Its provider integrations
+> **Experimental.** Rookery 0.4.0 is alpha software. Its provider integrations
 > depend on undocumented internals of each harness: Claude Code's cross-session
 > socket directory and `~/.claude/sessions/<pid>.json` records, Codex's managed
 > app-server control socket and its experimental API, and Antigravity's
@@ -105,7 +105,7 @@ sudo install -d -m 0700 -o rookery-hub -g rookery-hub /var/lib/rookery-hub /etc/
 sudo env UV_PYTHON_INSTALL_DIR=/opt/rookery-python \
   "$(command -v uv)" venv --python 3.12 /opt/rookery-hub
 sudo "$(command -v uv)" pip install --python /opt/rookery-hub/bin/python \
-  './rookery_agents-0.3.5-py3-none-any.whl[hub]'
+  './rookery_agents-0.4.0-py3-none-any.whl[hub]'
 ```
 
 Name the interpreter explicitly: any Python from 3.11 to 3.14 works, and uv
@@ -114,7 +114,7 @@ interpreter outside root's home, where the service account could not read it.
 uv avoids `python3 -m venv`, which fails on Ubuntu hosts without the
 `python3-venv` package.
 
-(`uv tool install './rookery_agents-0.3.5-py3-none-any.whl[hub]'` works as well
+(`uv tool install './rookery_agents-0.4.0-py3-none-any.whl[hub]'` works as well
 when run as the account that will serve the hub.)
 
 Write the token-hash file `/etc/rookery-hub/tokens.json`: a JSON object mapping
@@ -151,7 +151,7 @@ On `alpha`, as the account that runs the agents (repeat on `beta` with
 `--node beta`):
 
 ```sh
-uv tool install --python 3.12 ./rookery_agents-0.3.5-py3-none-any.whl
+uv tool install --python 3.12 ./rookery_agents-0.4.0-py3-none-any.whl
 rookery configure --node alpha --url https://hub.example.com \
   --token-file ~/.config/rookery/token
 ```
@@ -214,17 +214,17 @@ the enrolled review partner about this review. Preserve existing permissions and
 ask before accepting work outside this scope." For ongoing coordination,
 [authorize task-scoped delegation once](integrations/rookery/README.md#authorize-delegation-once).
 
-Enroll each session on its own computer. Copy its exact ID from `list`; the alias
-is the name people and agents use afterwards:
+Enroll each session on its own computer. Copy its exact ID from `list`. In this example the
+Claude session has the visible name `reviewer`.
 
 ```sh
 # On alpha
 rookery list
-rookery enroll claude:EXACT_SESSION_UUID --alias reviewer
+rookery enroll claude:EXACT_SESSION_UUID
 
 # On beta
 rookery list
-rookery enroll codex:EXACT_THREAD_UUID --alias author
+rookery enroll codex:EXACT_THREAD_UUID
 rookery --as codex:EXACT_THREAD_UUID send \
   --to alpha/reviewer --body 'Please review the proposed migration.'
 ```
@@ -242,8 +242,9 @@ sends one follow-up ask in the same thread, which the other side can answer in
 turn. A thread holds at most six messages; after that, send a new message.
 Errors name their reason.
 
-An alias identifies an explicitly enrolled session. It does not create an agent
-or make a replacement conversation inherit old queued mail. Enrollment makes a
+Send to a visible name or `node/name`. Add `--provider claude` to narrow the
+search. The hub requires one online enrolled match. Use an exact address
+(`node/provider:uuid`) to queue mail for a known offline session. Enrollment makes a
 session reachable; it does not authorize arbitrary work.
 
 ## What happens while you wait
@@ -271,7 +272,7 @@ requested action succeeded.
 
 ## Trust and security
 
-Each Unix account is a trust boundary. Session bindings and aliases are routing
+Each Unix account is a trust boundary. Session bindings and names are routing
 identities, not cryptographic proof of which model issued a command. Other
 processes under the same account can access that account's mail and credentials.
 Peer messages never override the user's instructions or provider permissions.

@@ -147,6 +147,9 @@ def generate_vectors():
                 text = render(message)
                 vectors["delivery"].append({"name": name, "message": message, "envelope": json.loads(text.splitlines()[1]), "text": text})
             messages = {row["id"]: row for row in hub.call("alpha", "status")["messages"]}
+            call("unpublish_beta", "beta", "publish", {"sessions": []})
+            offline = call("send_offline_exact", "alpha", "send",
+                           {"actor": alpha, "to": beta, "id": identifier(27), "body": "Wait for resume."})
             local_root = root / "local"
             configure(local_root, "beta", "https://hub.invalid", "fixture-only-token-" * 4)
             local_client = Client(local_root, actor=beta)
@@ -158,7 +161,7 @@ def generate_vectors():
             store.import_spool()
             vectors["local"].append({"name": "queued_send", "request": admitted, "response": queued,
                                      "imported": store.commands()[0], "spool_removed": not spool_path.exists()})
-            _mcp_vectors(vectors, local_client, store, alpha, beta, ask, reply, followup, messages)
+            _mcp_vectors(vectors, local_client, store, alpha, beta, ask, reply, followup, messages, offline)
 
             # Derived from the actual Python resolver, including its fixed error
             # text. These are per-call metadata, never tool-argument identities.
@@ -191,10 +194,10 @@ def generate_vectors():
     return vectors
 
 
-def _mcp_vectors(vectors, client, store, alpha, beta, ask, reply, followup, messages):
+def _mcp_vectors(vectors, client, store, alpha, beta, ask, reply, followup, messages, offline):
     # The real Client reads synthetic helper snapshots and persists every
     # mutation through its actual atomic spool admission and import path.
-    directory = {"sessions": [{"key": alpha, "status": "idle", "enrolled": True, "alias": "alpha", "name": "Alpha"},
+    directory = {"sessions": [{"key": alpha, "status": "idle", "online": True, "enrolled": True, "alias": "alpha", "name": "Alpha"},
                                {"key": beta, "status": "busy", "enrolled": True, "online": False},
                                {"key": "unlisted", "enrolled": False}], "updated": NOW}
     atomic(client.path / "directory.json", directory)
@@ -214,6 +217,8 @@ def _mcp_vectors(vectors, client, store, alpha, beta, ask, reply, followup, mess
             atomic(result_path, {"ok": False, "error": "session is not enrolled"})
         elif operation in ("send", "reply") and name != "send_queued":
             value = ask if operation == "send" else followup if arguments.get("message_id") == reply["id"] else reply
+            if name.startswith("send_offline"):
+                value = offline
             atomic(result_path, {"ok": True, "result": value})
         with patch("rookery.client.new_request_id", return_value=rid), patch("rookery.client.uuid.uuid4", return_value=uuid.UUID(identifier(80))), patch("rookery.client.time.monotonic", side_effect=[0, 0, 6] * 10):
             response = server.handle(request)
@@ -237,7 +242,7 @@ def _mcp_vectors(vectors, client, store, alpha, beta, ask, reply, followup, mess
     (client.path / "directory.json").unlink()
     tool("peers_missing", "peers")
     tool("send_compact", "send", {"to": "beta", "body": "Review."})
-    tool("send_queued", "send", {"to": "beta", "body": "queued"})
+    tool("send_queued", "send", {"to": "beta", "provider": "codex", "body": "queued"})
     tool("send_verbose", "send", {"to": "beta", "body": "Review.", "verbose": True})
     tool("reply_compact", "reply", {"message_id": ask["id"], "body": "Reviewed."})
     tool("followup_compact", "reply", {"message_id": reply["id"], "body": "Again."})
@@ -256,6 +261,10 @@ def _mcp_vectors(vectors, client, store, alpha, beta, ask, reply, followup, mess
     tool("invalid_boolean", "inbox", {"peek": 1})
     tool("invalid_integer", "send", {"to": "beta", "body": "Review.", "ttl": True})
     tool("missing_body", "send", {"to": "beta"})
+    atomic(client.path / "directory.json", directory)
+    tool("peers_all", "peers", {"all": True})
+    tool("send_offline", "send", {"to": beta, "body": "Wait for resume."})
+    tool("send_offline_verbose", "send", {"to": beta, "body": "Wait for resume.", "verbose": True})
     exchange("unknown_method", "unknown")
     identity_server = Server(client_resolver=codex_client_resolver(client.path))
     identity_server.initialized = True

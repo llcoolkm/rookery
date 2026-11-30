@@ -51,6 +51,9 @@ class ContractVectorsTests(unittest.TestCase):
         self.assertEqual(result("send_queued")["status"], "queued_local")
         self.assertIs(sent["received_by_host"], False)
         self.assertEqual(sent["to"], result("send_verbose")["recipient"])
+        self.assertEqual(sent["recipient_state"], "online")
+        self.assertEqual(result("send_offline")["recipient_state"], "offline")
+        self.assertIn("mail waits until", result("send_offline")["warning"])
         self.assertNotIn("body", sent)
         self.assertIn("body", result("send_verbose"))
         self.assertTrue(result("inbox_compact")[1]["body_omitted"])
@@ -65,7 +68,10 @@ class ContractVectorsTests(unittest.TestCase):
         def result(name):
             return json.loads(cases[name]["response"]["result"]["content"][0]["text"])
         self.assertTrue(result("peers_stale")["stale"])
-        self.assertTrue(all(row["status"] == "unknown" and not row["online"] for row in result("peers_stale")["sessions"]))
+        self.assertEqual(result("peers_stale")["sessions"], [])
+        self.assertEqual(len(result("peers")["sessions"]), 1)
+        self.assertEqual(len(result("peers_all")["sessions"]), 2)
+        self.assertIs(result("peers_all")["sessions"][1]["online"], False)
         self.assertTrue(result("peers_missing")["stale"])
         self.assertEqual(result("unknown_local")["status"], "unknown_local")
         self.assertFalse(result("health_missing")["running"])
@@ -79,6 +85,7 @@ class ContractVectorsTests(unittest.TestCase):
         self.assertEqual(queued["request"], queued["imported"])
         send = cases["send_queued"]["spooled"]["data"]
         self.assertEqual(send["expires"], GENERATOR.NOW + send["ttl"])
+        self.assertEqual(send["provider"], "codex")
 
     def test_http_limits_hold_and_reset(self):
         cases = {case["name"]: case for case in self.vectors["hub"]}

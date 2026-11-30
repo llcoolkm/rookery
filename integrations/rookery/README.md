@@ -151,10 +151,11 @@ These checks prevent accidental cross-session attribution; they do not isolate
 mutually hostile processes sharing the same unrestricted OS account.
 
 `status` includes the bound caller identity for verification.
-`peers` returns compact enrolled peers: `key` and `status`, with `name` when it
-is not just the session UUID, `alias` when set, and `online: false` for an
-offline peer, whose status is always `unknown`. The administrative CLI `list`
-continues to show all discovered sessions.
+`peers` lists online enrolled sessions with a visible name, node/provider,
+short ID and canonical key. Pass `all: true` to include offline sessions.
+The administrative CLI lists online discovered sessions. Use `list --all` for
+offline sessions. Send by name or `node/name`, optionally with `provider`.
+If several sessions match, confirm the intended candidate before sending.
 
 MCP results are compact. `send` and `reply` return `id`, the resolved recipient
 as `to`, the stored `kind` (answering a reply creates a follow-up `ask`) and
@@ -173,8 +174,7 @@ resume the session before its tools appeared. Do not kill sessions, inject termi
 keystrokes, or assume editing a configuration file updates a live tool inventory.
 
 After resuming the same session in a new process, refresh its enrollment on its
-own computer with `rookery enroll PROVIDER:SESSION_UUID` (preserve its alias with
-`--alias ALIAS` when applicable). Native delivery checks the enrolled PID against
+own computer with `rookery enroll PROVIDER:SESSION_UUID`. Native delivery checks the enrolled PID against
 the live PID. An online session with an old enrollment can otherwise leave mail
 pending until expiry, even though its MCP tools and helper are healthy. Refreshing
 enrollment lets existing pending mail proceed; do not resend submitted or uncertain

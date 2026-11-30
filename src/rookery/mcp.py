@@ -9,6 +9,7 @@ from importlib.metadata import PackageNotFoundError, version
 import os
 import sys
 
+from .client import peer_display
 from .core import Error, SEND_TTL
 
 try:
@@ -46,9 +47,10 @@ def _tool(name, description, properties=None, required=(), readonly=False):
 
 
 TOOLS = [
-    _tool("peers", "List enrolled peers and their availability.", readonly=True),
-    _tool("send", "Send work within existing user-authorized delegation, or information.",
-          {"to": _TEXT, "body": _TEXT,
+    _tool("peers", "List enrolled online peers by session name. Set all to include offline sessions.",
+          {"all": {"type": "boolean"}}, readonly=True),
+    _tool("send", "Send work within existing user-authorized delegation, or information. Address an online peer by [node/]name with optional provider, or use its exact key for offline mail.",
+          {"to": _TEXT, "body": _TEXT, "provider": _TEXT,
            "kind": {"type": "string", "enum": ["ask", "inform"], "default": "ask"},
            "ttl": {"type": "integer", "minimum": 1, "maximum": 86400, "default": SEND_TTL},
            "verbose": {"type": "boolean"}},
@@ -82,7 +84,7 @@ def _ordered(value):
 def _sent_result(value):
     """send/reply result without the body echo, caller identity or expiry.
 
-    "to" is the canonical recipient the hub resolved, never the input alias.
+    "to" is the canonical recipient the hub resolved, even when addressed by name.
     "kind" is the stored kind: answering a reply creates a follow-up ask.
     """
     if not isinstance(value, dict):
@@ -113,21 +115,11 @@ def _inbox_row(row):
 
 
 def _peer_row(peer):
-    """key and status, plus a name that is not just the session UUID and a set alias.
-
-    node and provider are part of key. Absent data never reads as available:
-    a missing status is "unknown", and an offline peer is never idle or busy.
-    """
-    key = peer.get("key")
-    status = peer.get("status") or "unknown"
-    out = {"key": key, "status": "unknown" if peer.get("online") is False else status}
-    if peer.get("online") is False:
+    online = bool(peer.get("online"))
+    out = {"display": peer_display(peer), "key": peer["key"],
+           "status": (peer.get("status") or "unknown") if online else "unknown"}
+    if not online:
         out["online"] = False
-    name = peer.get("name")
-    if name and not (isinstance(key, str) and ":" in key and name == key.split(":", 1)[1]):
-        out["name"] = name
-    if peer.get("alias"):
-        out["alias"] = peer["alias"]
     return out
 
 

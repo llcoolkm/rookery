@@ -359,7 +359,7 @@ func TestNormalizeStates(t *testing.T) {
 		var v Thread
 		v.ID = testID
 		v.Status.Type = tc.kind
-		v.Accept = tc.accept
+		v.Accept = &tc.accept
 		if tc.flags {
 			v.Status.Flags = []json.RawMessage{json.RawMessage(`"newFlag"`)}
 		}
@@ -428,5 +428,30 @@ func TestDeadlinesResetForEveryCall(t *testing.T) {
 	}
 	if len(ipc.deadlines) != before+3 {
 		t.Fatal("call did not refresh deadline")
+	}
+}
+
+func TestPublishableThread(t *testing.T) {
+	for _, tc := range []struct {
+		thread string
+		want   bool
+	}{
+		{`{"name":"  ","canAcceptDirectInput":false}`, false},
+		{`{"name":"titled","canAcceptDirectInput":false}`, true},
+		{`{"canAcceptDirectInput":false,"threadSource":"subagent"}`, true},
+		{`{"canAcceptDirectInput":false,"source":{"subAgent":{"thread_spawn":{}}}}`, true},
+		{`{"canAcceptDirectInput":false,"source":"cli"}`, false},
+		{`{"canAcceptDirectInput":false,"threadSource":"user","source":{}}`, false},
+		{`{"canAcceptDirectInput":true}`, true},
+		{`{}`, true},
+		{`{"status":{"type":"notLoaded"},"name":"gone","canAcceptDirectInput":true}`, false},
+	} {
+		var thread Thread
+		if err := json.Unmarshal([]byte(tc.thread), &thread); err != nil {
+			t.Fatal(err)
+		}
+		if got := thread.publishable(); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.thread, got, tc.want)
+		}
 	}
 }

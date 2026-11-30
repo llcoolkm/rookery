@@ -56,19 +56,18 @@ def _thread_page(hub, query):
                     m.sender_node, m.recipient_node, m.status, latest.count, m.seq
                 FROM latest JOIN messages m USING (seq)
             )
-            SELECT t.*, COALESCE(s.alias,json_extract(s.data,'$.name')) AS sender_name,
-                COALESCE(r.alias,json_extract(r.data,'$.name')) AS recipient_name
+            SELECT t.*, json_extract(s.data,'$.name') AS sender_name,
+                json_extract(r.data,'$.name') AS recipient_name
             FROM threads t
             LEFT JOIN sessions s ON s.key=t.sender
             LEFT JOIN sessions r ON r.key=t.recipient
             WHERE (?='' OR t.status=?)
               AND (?='' OR instr(t.sender_node,?) OR instr(t.recipient_node,?))
               AND (?='' OR instr(lower(t.sender),?) OR instr(lower(t.recipient),?)
-                   OR instr(lower(s.alias),?) OR instr(lower(r.alias),?)
                    OR instr(lower(json_extract(s.data,'$.name')),?)
                    OR instr(lower(json_extract(r.data,'$.name')),?))
             ORDER BY t.seq DESC LIMIT ?
-            """, (before, status, status, *([host.lower()] * 3), *([agent.lower()] * 7), PAGE_SIZE + 1)).fetchall()
+            """, (before, status, status, *([host.lower()] * 3), *([agent.lower()] * 5), PAGE_SIZE + 1)).fetchall()
         threads = [{
             "id": row["id"],
             "sender": _participant(row["sender"], row["sender_name"]),
@@ -88,8 +87,8 @@ def _transcript(hub, thread_id):
             SELECT m.id, m.status,
                 json_extract(m.data,'$.sender') AS sender,
                 json_extract(m.data,'$.recipient') AS recipient,
-                COALESCE(s.alias,json_extract(s.data,'$.name')) AS sender_name,
-                COALESCE(r.alias,json_extract(r.data,'$.name')) AS recipient_name,
+                json_extract(s.data,'$.name') AS sender_name,
+                json_extract(r.data,'$.name') AS recipient_name,
                 json_extract(m.data,'$.created') AS created,
                 json_extract(m.data,'$.kind') AS kind,
                 json_extract(m.data,'$.in_reply_to') AS in_reply_to,

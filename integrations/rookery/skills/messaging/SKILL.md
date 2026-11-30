@@ -28,8 +28,10 @@ Tool results are compact:
   result carries. A `queued_local` result has no `to` yet; keep its
   `request_id`.
 - `status` with a `message_id` returns the delivery state without the body.
-- `peers` rows are `key` and `status`, with `name` and `alias` when they add
-  information. A peer that is offline or of unknown state reads `unknown`.
+- `peers` lists online enrolled sessions by visible name, node/provider and
+  short ID, with a full key for exact addressing. Pass `all: true` to include
+  offline peers. Send by visible name and optional provider. If ambiguous,
+  ask the user which candidate they mean. Use an exact key for offline mail.
 - Pass `verbose: true` to `send`, `reply` or `status` for the full record.
 
 Use `inbox` to recover open mail when needed, not in a repeated polling
