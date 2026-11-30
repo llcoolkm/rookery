@@ -313,8 +313,8 @@ The send result includes the recipient state and warns when mail must wait
 until the session returns or the message expires.
 
 In 0.4.0, the hub moves old aliases into a compatibility lookup. Alias-based
-addressing, `enroll --alias` and `clear-alias` are deprecated and scheduled
-for removal in the next release. Transition scripts to exact keys and use the
+addressing, `enroll --alias` and `clear-alias` are deprecated and remain available
+in 0.4.1. Transition scripts to exact keys and use the
 visible session name for interactive sends. Legacy aliases resolve only to
 online enrolled sessions.
 
