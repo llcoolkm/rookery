@@ -7,6 +7,7 @@ import http.client
 import json
 import os
 import signal
+import sqlite3
 import sys
 import threading
 import time
@@ -26,6 +27,14 @@ MAX_RESPONSE = 32 * 1024 * 1024
 
 def _rpc_body(op, data):
     return json.dumps({'op': op, 'data': data}, allow_nan=False).encode()
+
+
+def _sqlite_lock_error(exc):
+    code = getattr(exc, 'sqlite_errorcode', None)
+    if code is None:
+        return str(exc) in ('database is locked', 'database table is locked', 'database schema is locked')
+    # Extended SQLite result codes retain the primary code in their low byte.
+    return (code & 0xff) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
 
 
 class HubClient:
@@ -209,7 +218,9 @@ class Helper:
             try:
                 self.sync_once(client,wait=10)
                 delay = 1
-            except (Error,OSError,ValueError,KeyError) as exc:
+            except (Error, OSError, ValueError, KeyError, sqlite3.OperationalError) as exc:
+                if isinstance(exc, sqlite3.OperationalError) and not _sqlite_lock_error(exc):
+                    raise
                 self.sync_error = str(exc)
                 self.stop.wait(delay)
                 delay = min(30,delay*2)
@@ -394,9 +405,13 @@ class Helper:
         provider_errors = dict(self.errors)
         if self.invalid_metadata:
             provider_errors['hub_metadata'] = f'{self.invalid_metadata} optional session fields rejected by hub'
-        atomic(self.store.path/'health.json',{'updated':time.time(),'pid':os.getpid(),'running':running,
-            'connected':running and not error and not self.sync_error and time.time()-self.last_sync<40,
-            'node':self.config['node'],'error':error or self.sync_error,'provider_errors':provider_errors,
+        now = time.time()
+        error = error or self.sync_error
+        if running and not error and now - self.last_sync >= 40:
+            error = 'last sync is stale' if self.last_sync else 'waiting for first sync'
+        atomic(self.store.path/'health.json',{'updated':now,'pid':os.getpid(),'running':running,
+            'connected':running and not error,
+            'node':self.config['node'],'error':error,'provider_errors':provider_errors,
             'busy_delivery':providers.busy_optin()})
 
     def run(self, once=False):
@@ -409,7 +424,27 @@ class Helper:
             if threading.current_thread() is threading.main_thread():
                 for sig in (signal.SIGINT,signal.SIGTERM):
                     previous[sig] = signal.signal(sig,lambda *_:self.stop.set())
-            thread = threading.Thread(target=self.sync_loop,daemon=True)
+            health_lock = threading.Lock()
+
+            def supervise(worker):
+                try:
+                    worker()
+                    reason = 'exited unexpectedly'
+                except BaseException as exc:
+                    reason = f'failed with {type(exc).__name__}: {exc}'
+                if self.stop.is_set():
+                    return
+                error = f'{threading.current_thread().name} {reason}'
+                # A cycle can be blocked in a provider call. Persist the fatal status
+                # and exit here, excluding ordinary health writes until process exit.
+                with health_lock:
+                    try:
+                        print(error, file=sys.stderr, flush=True)
+                        self.health(error, running=False)
+                    finally:
+                        os._exit(1)
+
+            thread = threading.Thread(name='sync worker', target=supervise, args=(self.sync_loop,), daemon=True)
             thread.start()
             last_error = None
             delay = .25
@@ -422,7 +457,8 @@ class Helper:
                     except (Error,OSError,ValueError,KeyError) as exc:
                         error = str(exc)
                         delay = min(30,max(1,delay*2))
-                    self.health(error)
+                    with health_lock:
+                        self.health(error)
                     if error != last_error:
                         print(json.dumps({'event':'connection','error':error}),file=sys.stderr,flush=True)
                     last_error = error

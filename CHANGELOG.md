@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.5
+
+- The helper retries synchronization when SQLite is busy or locked and reports
+  the error in health until synchronization succeeds.
+- If a background worker stops unexpectedly, the helper reports the failure and
+  exits with a nonzero status so the service manager can restart it.
+
 ## 0.3.4
 
 - The dashboard can be served under a host name behind a reverse proxy.
