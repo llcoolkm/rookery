@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.3
+
+- Sessions rows show the same themed avatars and provider badges as the
+  Conversations rail and transcript. Offline rows appear dimmed.
+
 ## 0.4.2
 
 - Conversations shows one transcript per pair of sessions, including separate
