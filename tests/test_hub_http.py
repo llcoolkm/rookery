@@ -1,6 +1,6 @@
 import asyncio
 import base64
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib.util
 import json
@@ -16,6 +16,7 @@ from unittest.mock import patch
 from urllib.parse import quote, urlencode
 import uuid
 
+from rookery import nest_view
 from rookery.conversations import _participant, _session_profile, _thread_page, _transcript, create_conversations_app
 from rookery.core import Error
 from rookery.hub import Hub, MAX_REQUEST, MESSAGE_BODY_RETENTION, authenticate_hash_file, create_app
@@ -419,6 +420,47 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
                               'received': {**zero, 'replied': 4, 'submitted': 1, 'failed': 1,
                                            'uncertain': 1, 'expired': 1}})
 
+    def test_rook_and_nest_chart_switch_after_thirty_days_and_bound_iso_weeks(self):
+        monday = datetime(2027, 1, 4, 7, tzinfo=timezone.utc)  # First week of ISO year 2027.
+        first = (monday - timedelta(days=30)).timestamp()
+        with patch("rookery.hub.time.time", return_value=first) as clock:
+            target, peer, _ = self._profile_sessions()
+            def send(sender, recipient):
+                mid = str(uuid.uuid4())
+                self.hub.call("server", "send", {"actor": sender, "to": recipient, "id": mid, "body": "sample"})
+                return mid
+
+            oldest = send(target, peer)
+            boundary = send(target, peer)
+            newest = send(peer, target)
+            clock.return_value = monday.timestamp()
+            with self.hub._tx() as db:
+                db.execute("UPDATE messages SET data=json_set(data,'$.created',?) WHERE id=?", (clock.return_value, newest))
+
+            def charts():
+                return [_session_profile(self.hub, target), nest_view.detail(self.hub, "server")]
+
+            for chart in charts():
+                self.assertEqual(chart["activity_granularity"], "day")
+                self.assertEqual(chart["activity"][0]["day"], "2026-12-05")
+                self.assertEqual(chart["activity"][-1]["day"], "2027-01-04")
+            clock.return_value += 1
+            for chart in charts():
+                self.assertEqual(chart["activity_granularity"], "calendar")
+                self.assertEqual(len(chart["activity"]), 176)
+                self.assertEqual([row["day"] for row in chart["activity"][-2:]], ["2027-01-03", "2027-01-04"])
+            cutoff = monday.replace(hour=0) - timedelta(weeks=25)
+            # Age the two synthetic rows without aging out their helper identity.
+            with self.hub._tx() as db:
+                for mid, at in [(oldest, cutoff.timestamp() - 1), (boundary, cutoff.timestamp())]:
+                    db.execute("UPDATE messages SET data=json_set(data,'$.created',?) WHERE id=?", (at, mid))
+            rook, nest = charts()
+            for chart in (rook, nest):
+                self.assertEqual(chart["activity"][0]["day"], cutoff.date().isoformat())
+            self.assertEqual([(sum(r["sent"] for r in c["activity"]), sum(r["received"] for r in c["activity"]))
+                              for c in (rook, nest)], [(1, 1), (2, 2)])
+            self.assertEqual((rook["activity"][0]["sent"], rook["activity"][-1]["received"]), (1, 1))
+
     def test_profile_partner_cap_preserves_recent_pair_links(self):
         rows = [{'id': str(uuid.uuid4()), 'provider': 'codex', 'status': 'idle'} for _ in range(11)]
         self.hub.call('server', 'publish', {'sessions': rows})
@@ -523,8 +565,10 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
             clock.return_value += 92 * 86400
             status, info = await profile(target, auth)
             self.assertEqual(status, 200)
-            self.assertEqual(len(info['activity']), 90)
-            self.assertTrue(all(not day['sent'] and not day['received'] for day in info['activity']))
+            self.assertEqual(info['activity_granularity'], 'calendar')
+            self.assertEqual(len(info['activity']), 176 + datetime.fromtimestamp(clock.return_value, timezone.utc).weekday())
+            self.assertEqual(sum(row['sent'] for row in info['activity']), 1)
+            self.assertEqual(sum(row['received'] for row in info['activity']), 1)
             self.assertIsNone(info['recent'][-1]['body'])  # cutoff applies before maintenance
             self.assertFalse(info['session']['online'])
             self.hub.maintain()
@@ -615,7 +659,8 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 200)
         self.assertEqual((detail['sent'], detail['received']), (2, 2))
         self.assertEqual(len(detail['rooks']), 3)
-        self.assertEqual(len(detail['activity']), 30)
+        self.assertEqual(detail['activity_granularity'], 'day')
+        self.assertEqual(len(detail['activity']), 1)
         self.assertEqual(sum(row['sent'] for row in detail['activity']), 2)
         self.assertEqual(sum(row['received'] for row in detail['activity']), 2)
         self.assertEqual(detail['partners'], [{'node': 'remote', 'sent': 1, 'received': 1, 'count': 2, 'available': True}])

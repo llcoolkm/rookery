@@ -204,7 +204,8 @@ func (h *Helper) Publish(ctx context.Context) error {
 		}
 		rows = append(rows, row)
 	}
-	request, e := sessionPublishRequest(rows, errs, h.pendingSleep)
+	slept, awake := h.observeClocks(time.Now()) // Include awake time spent in discovery.
+	request, e := sessionPublishRequest(rows, errs, slept, awake)
 	if e != nil {
 		return e
 	}
@@ -484,12 +485,13 @@ func (h *Helper) Run(ctx context.Context, once bool) error {
 	if managed, ok := h.Service.(interface {
 		DaemonContext(context.Context) (context.Context, context.CancelFunc, error)
 	}); ok {
-		var closeWatcher context.CancelFunc
-		ctx, closeWatcher, e = managed.DaemonContext(ctx)
-		if e != nil {
-			return e
+		managedCtx, closeWatcher, err := managed.DaemonContext(ctx)
+		if err != nil {
+			log.Print("scheduled task stop listener unavailable; helper will continue with signal handling")
+		} else {
+			ctx = managedCtx
+			defer closeWatcher()
 		}
-		defer closeWatcher()
 	}
 	syncCtx, stopSync := context.WithCancel(ctx)
 	h.syncMu.Lock()

@@ -494,9 +494,9 @@ class HelperTests(unittest.TestCase):
         from rookery import PACKAGE_VERSION
 
         self.helper.discover = lambda: ([], {})
-        self.hub.call = Mock(side_effect=[{}, {}, Error('unavailable'), {}, {}])
+        self.hub.call = Mock(side_effect=[{}, {}, Error('offline'), Error('offline'), Error('offline'), {}, {}])
         def publish(wall, awake, elapsed):
-            with patch('rookery.daemon.time.time', return_value=wall), \
+            with patch('rookery.daemon.time.time', return_value=wall - 300), \
                  patch('rookery.daemon.time.monotonic', return_value=awake), \
                  patch('rookery.daemon.time.clock_gettime', return_value=elapsed):
                 self.helper.publish()
@@ -505,11 +505,18 @@ class HelperTests(unittest.TestCase):
         payload = publish(1000, 60, 60)
         self.assertEqual(payload['helper_version'], PACKAGE_VERSION)
         self.assertEqual(payload['platform'], 'linux')
-        self.assertNotIn('slept', publish(2000, 75, 75))  # wall clock jumped
+        self.assertNotIn('slept_seconds', publish(2000, 75, 75))  # wall clock jumped
         with self.assertRaises(Error):
-            publish(5600, 90, 3675)
-        self.assertEqual(publish(5610, 100, 3685)['slept'], {'from': 2015, 'to': 5600})
-        self.assertNotIn('slept', publish(5625, 115, 3700))
+            publish(2315, 80, 390)  # 310 seconds of sleep
+        with self.assertRaises(Error):
+            publish(2325, 90, 400)  # ten seconds awake without a network
+        with self.assertRaises(Error):
+            publish(2440, 95, 515)  # 110 seconds asleep again
+        payload = publish(2453, 108, 528)
+        self.assertEqual(payload['slept_seconds'], 435)
+        self.assertEqual(payload['awake_seconds_since_wake'], 13)
+        self.assertNotIn('slept', payload)
+        self.assertNotIn('slept_seconds', publish(2468, 123, 543))
 
     def test_clean_stop_sends_goodbye_and_crash_leaves_no_goodbye(self):
         with patch.object(self.helper, 'sync_loop', side_effect=self.helper.stop.wait), \

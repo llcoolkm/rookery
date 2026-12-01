@@ -70,6 +70,14 @@ class NodeHistoryTests(unittest.TestCase):
         self.assertEqual(self.summary()["uptime_30d"], 80)
         self.assertEqual(self.details()["windows"]["7d"]["unknown_seconds"], 7*history.DAY - 100)
 
+    def test_reconnect_after_deadline_between_fleet_scans(self):
+        self.beat()
+        self.at(59)
+        self.hub.maintain()
+        self.at(62)
+        self.beat()
+        self.assertEqual(self.events(), [(0, "up", None), (60, "down", "lost"), (62, "up", None)])
+
     def test_clean_stop_immediately_invalidates_live_sessions_and_is_excluded(self):
         sid = "00000000-0000-4000-8000-000000000001"
         self.hub.call("alpha", "publish", {"sessions": [{"id": sid, "provider": "codex", "status": "idle"}]})
@@ -85,15 +93,16 @@ class NodeHistoryTests(unittest.TestCase):
         self.assertEqual((window["uptime_pct"], window["stopped_seconds"], window["lost_seconds"]), (100, 95, 0))
         self.assertEqual(self.events(), [(0, "up", None), (5, "down", "stopped"), (100, "up", None)])
 
-    def test_resume_reclassifies_only_reported_sleep_and_ignores_stale_replay(self):
+    def test_resume_places_durations_on_hub_clock_despite_helper_skew(self):
         self.beat()
         self.at(70)
         self.hub.maintain()  # lost at 60, before the helper supplied evidence
         self.at(120)
-        slept = {"from": self.start + 50, "to": self.start + 110}
-        self.beat(slept=slept)
+        helper_start = self.start + 50 - 300
+        helper_end = self.start + 110 - 300
+        self.beat(slept_seconds=helper_end - helper_start, awake_seconds_since_wake=10)
         self.at(121)
-        self.beat(slept=slept)
+        self.beat(slept_seconds=60, awake_seconds_since_wake=11)
         self.assertEqual(self.events(), [(0, "up", None), (50, "down", "asleep"),
                                         (110, "down", "lost"), (120, "up", None)])
         result = self.details()["windows"]["30d"]
@@ -191,7 +200,7 @@ with patch('rookery.hub.time.time', return_value=float(sys.argv[2])) as clock:
         self.hub = Hub(self.path)
         self.assertTrue(self.summary()["connected"])
         self.assertIsNone(self.summary()["first_heartbeat"])
-        self.beat(helper_version="x"*200, platform="Linux\n", slept={"from": 10**400, "to": 1})
+        self.beat(helper_version="x"*200, platform="Linux\n", slept_seconds=10**400, awake_seconds_since_wake=1)
         self.assertIsNone(self.summary()["platform"])
         self.assertIsNone(self.summary()["helper_version"])
         self.assertIsNone(self.summary()["first_heartbeat"])

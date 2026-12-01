@@ -87,7 +87,7 @@ func TestSessionPublishRequestSizesEncodedOptionalMetadata(t *testing.T) {
 				// The wire encoder expands angle brackets to six bytes each.
 				rows[i] = map[string]any{"name": strings.Repeat("<", 256), "cwd": strings.Repeat("<", 512), "tmux": tc.tmux, "waiting_for": tc.reason}
 			}
-			request, err := sessionPublishRequest(rows, nil, nil)
+			request, err := sessionPublishRequest(rows, nil, 0, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -136,35 +136,45 @@ func TestHeartbeatSleepSurvivesPublishRetry(t *testing.T) {
 	recorder := new(publishRecorder)
 	clock := &syntheticClocks{awake: time.Hour, elapsed: time.Hour}
 	h := Helper{Hub: recorder, Process: clock}
-	start := time.Now()
-	h.observeClocks(start.Add(-2 * time.Hour))
-	// Wall clock jumped; both kernel clocks advanced by the same amount.
-	clock.awake += time.Minute
-	clock.elapsed += time.Minute
-	h.observeClocks(start.Add(-time.Hour))
+	hubNow := time.Now()
+	helperWall := hubNow.Add(-300 * time.Second)
+	h.observeClocks(helperWall.Add(-time.Hour))
+	// Wall clock stepped, but both kernel clocks advanced equally.
+	clock.awake += 15 * time.Second
+	clock.elapsed += 15 * time.Second
+	h.observeClocks(helperWall)
 	if h.pendingSleep != nil {
 		t.Fatal("wall correction reported as sleep")
 	}
-	clock.awake += 10 * time.Second
-	clock.elapsed += time.Hour
-	recorder.err = errors.New("network offline")
+	advance := func(active, total time.Duration) {
+		clock.awake += active
+		clock.elapsed += total
+		helperWall = helperWall.Add(total)
+		h.observeClocks(helperWall)
+	}
+	recorder.err = errors.New("offline")
+	advance(5*time.Second, 315*time.Second)
 	if h.Publish(t.Context()) == nil {
-		t.Fatal("expected failed heartbeat")
+		t.Fatal("expected network failure")
 	}
-	saved := h.pendingSleep
-	if saved == nil || saved.To-saved.From < 3589 || saved.To-saved.From > 3591 {
-		t.Fatalf("sleep interval: %#v", saved)
+	advance(10*time.Second, 10*time.Second)
+	advance(5*time.Second, 115*time.Second)
+	if h.Publish(t.Context()) == nil {
+		t.Fatal("expected second network failure")
 	}
+	advance(13*time.Second, 13*time.Second)
 	recorder.err = nil
 	if err := h.Publish(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	var payload struct {
-		Version  string `json:"helper_version"`
-		Platform string
-		Slept    sleepInterval
+		Version      string `json:"helper_version"`
+		Platform     string
+		SleptSeconds float64         `json:"slept_seconds"`
+		AwakeSeconds float64         `json:"awake_seconds_since_wake"`
+		Absolute     json.RawMessage `json:"slept"`
 	}
-	if err := json.Unmarshal(recorder.req.Data, &payload); err != nil || payload.Version != Version || payload.Platform != runtime.GOOS || payload.Slept != *saved || h.pendingSleep != nil {
+	if err := json.Unmarshal(recorder.req.Data, &payload); err != nil || payload.Version != Version || payload.Platform != runtime.GOOS || payload.SleptSeconds != 435 || payload.AwakeSeconds != 13 || payload.Absolute != nil || h.pendingSleep != nil {
 		t.Fatalf("replayed heartbeat: %s (%v)", recorder.req.Data, err)
 	}
 }

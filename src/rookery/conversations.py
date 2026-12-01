@@ -4,7 +4,6 @@ import base64
 import binascii
 import re
 import time
-from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -259,9 +258,7 @@ def _profile_reply_time(db, key):
 def _session_profile(hub, key):
     address(key)
     now = time.time()
-    today = int(now // 86400)
-    params = {"key": key, "now": now, "cutoff": now - MESSAGE_BODY_RETENTION,
-              "window_start": (today - 89) * 86400, "window_end": (today + 1) * 86400}
+    params = {"key": key, "now": now, "cutoff": now - MESSAGE_BODY_RETENTION}
     directions = ("sent", "received")
     totals = {d: dict.fromkeys(("total", "ask", "reply", "inform"), 0) for d in directions}
     outcomes = {d: dict.fromkeys(("replied", "submitted", "expired", "failed", "uncertain", "acknowledged", "cancelled"), 0)
@@ -291,20 +288,19 @@ def _session_profile(hub, key):
         session = {**_participant(key, presence.get("name")), "online": online,
                    "status": presence.get("status", "unknown"), "status_since": presence.get("status_since") if online else None,
                    "last_seen": row["updated"] if row else last_message}
-        day_counts = {}
+        activity = nest_view.ActivitySeries(first_seen, now)
+        params["window_start"] = activity.start
         for day in db.execute(_PROFILE_HISTORY + """
                 SELECT CAST(created/86400 AS INTEGER) AS day, direction, COUNT(*) AS n FROM history
-                WHERE created>=:window_start AND created<:window_end GROUP BY day,direction
+                WHERE created BETWEEN :window_start AND :now GROUP BY day,direction
                 """, params):
-            day_counts.setdefault(day["day"], {"sent": 0, "received": 0})[day["direction"]] = day["n"]
+            activity.add_day(day["day"], day["direction"], day["n"])
         partners, recent = _profile_contacts(db, params)
         response_time = _profile_reply_time(db, key)
-    days = range(max(int(first_seen // 86400), today - 89), today + 1) if first_seen is not None else ()
-    activity = [{"day": (date(1970, 1, 1) + timedelta(days=day)).isoformat(),
-                 **day_counts.get(day, {"sent": 0, "received": 0})} for day in days]
     return {"session": session, **totals, "open_asks": open_asks, "outcomes": outcomes,
             "first_seen": first_seen, "first_seen_source": "first_message" if first_seen is not None else None,
-            "age_seconds": max(0, now - first_seen) if first_seen is not None else None, "activity": activity,
+            "age_seconds": max(0, now - first_seen) if first_seen is not None else None,
+            "activity": activity.rows, "activity_granularity": activity.granularity,
             "response_time": response_time, "partners": partners, "recent": recent}
 
 

@@ -363,6 +363,12 @@ func TestHelperRestartWithInflightClaim(t *testing.T) {
 	}
 }
 
+type unavailableStopWatcher struct{ platform.Service }
+
+func (unavailableStopWatcher) DaemonContext(context.Context) (context.Context, context.CancelFunc, error) {
+	return nil, nil, errors.New("stop pipe unavailable")
+}
+
 func TestHelperBackgroundLongPollDoesNotBlockRequestsOrRelist(t *testing.T) {
 	s := newStore(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 750*time.Millisecond)
@@ -373,7 +379,8 @@ func TestHelperBackgroundLongPollDoesNotBlockRequestsOrRelist(t *testing.T) {
 	if _, err := client.Request(ctx, "ack", map[string]any{"message_id": messageID}, 0); err != nil {
 		t.Fatal(err)
 	}
-	h := core.Helper{Store: s, Node: "alpha"}
+	// An unavailable optional stop listener still permits sync, publish and clean shutdown.
+	h := core.Helper{Store: s, Node: "alpha", Service: unavailableStopWatcher{}}
 	h.Hub = helperHub{call: func(ctx context.Context, r core.RPCRequest) (json.RawMessage, error) {
 		switch r.Op {
 		case "sync":

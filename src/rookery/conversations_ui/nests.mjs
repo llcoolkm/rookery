@@ -120,7 +120,7 @@ export function intervalLabel(i) {
 
 function timeline(intervals) {
   const region = el("div", undefined, "nest-history");
-  const title = el("h4", "Last 30 days");
+  const title = el("h4", "Last 30 days · UTC");
   region.append(title);
   if (!intervals.length) { region.append(el("p", "No uptime observations.")); return region; }
   const start = intervals[0].start, end = intervals.at(-1).end;
@@ -141,7 +141,22 @@ function timeline(intervals) {
       rect.append(tip);
       chart.append(rect);
     }
-    region.append(chart);
+    const ticks = el("div", undefined, "timeline-ticks");
+    const tickFormat = new Intl.DateTimeFormat(undefined, {month:"short", day:"numeric", timeZone:"UTC"});
+    for (const at of [start, (start + end) / 2, end]) {
+      const tick = el("time", tickFormat.format(at * 1000));
+      tick.dateTime = new Date(at * 1000).toISOString();
+      tick.title = tick.dateTime;
+      ticks.append(tick);
+    }
+    const legend = el("ul", undefined, "timeline-legend");
+    legend.setAttribute("aria-label", "Timeline states");
+    for (const [state, label] of [["up","Connected"],["lost","Lost"],["asleep","Asleep"],["stopped","Stopped"],["unknown","Unobserved"]]) {
+      const item = el("li", label);
+      item.dataset.state = state;
+      legend.append(item);
+    }
+    region.append(chart, ticks, legend);
   }
   const details = el("details");
   details.append(el("summary", "Interval times and reasons"));
@@ -177,10 +192,8 @@ function detail(data) {
     roster.append(link);
   }
   rooks.append(data.rooks.length ? roster : el("p", "No rooks recorded."));
-  const caws = activity(data.activity, "nest-activity");
-  caws.querySelector("h3").textContent = "Caws";
-  caws.querySelector("h3").after(el("p", data.sent + " sent · " + data.received + " received", "nest-caw-counts"),
-    el("h4", "Daily activity"));
+  const caws = activity(data.activity, data.activity_granularity, "nest-activity");
+  caws.querySelector(".activity-period").after(el("p", data.sent + " caws sent · " + data.received + " received (all retained)", "nest-caw-counts"));
   const partners = card("Frequent nests");
   if (!data.partners.length) partners.append(el("p", "No partner nests recorded."));
   else {

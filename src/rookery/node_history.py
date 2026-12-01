@@ -1,5 +1,4 @@
 """Helper availability measured in hub time. All operations use the caller's transaction."""
-import math
 
 FRESH = 60
 DAY = 86400
@@ -71,23 +70,36 @@ def startup(db, now):
                 db.execute("UPDATE node_health SET watch_from=? WHERE node=?", (now, node))
 
 
-def goodbye(db, node, now):
-    if not db.execute("SELECT 1 FROM nodes WHERE node=?", (node,)).fetchone():
+def _mark_lost(db, node, deadline, now):
+    if now <= deadline:
         return
-    _record(db, node, now, "down", "stopped")
+    old = _event(db, node, now)
+    if old is None or old["state"] == "up" or old["reason"] == "unknown":
+        _record(db, node, deadline, "down", "lost")
 
 
-def maintain(db, now):
-    db.execute("UPDATE metadata SET value=? WHERE key='hub_observed' AND CAST(value AS REAL)<=?",
-               (str(now), now - 15))
-    for row in db.execute("SELECT n.node,n.updated,h.watch_from FROM nodes n JOIN node_health h USING(node) "
-                          "WHERE n.updated<?", (now - FRESH,)):
-        deadline = max(row["updated"], row["watch_from"] or row["updated"]) + FRESH
-        if now <= deadline:
-            continue
-        old = _event(db, row["node"], now)
-        if old is None or old["state"] == "up" or old["reason"] == "unknown":
-            _record(db, row["node"], deadline, "down", "lost")
+def _finish_previous(db, node, previous, now):
+    if previous is not None and now - previous > FRESH:
+        row = db.execute("SELECT watch_from FROM node_health WHERE node=?", (node,)).fetchone()
+        observed = row[0] if row and row[0] is not None else previous
+        _mark_lost(db, node, max(previous, observed) + FRESH, now)
+
+
+def goodbye(db, node, now):
+    row = db.execute("SELECT updated FROM nodes WHERE node=?", (node,)).fetchone()
+    if row is not None:
+        _finish_previous(db, node, row[0], now)
+        _record(db, node, now, "down", "stopped")
+
+
+def maintain(db, now, *, force=False):
+    checkpoint = db.execute("UPDATE metadata SET value=? WHERE key='hub_observed' AND CAST(value AS REAL)<=?",
+                            (str(now), now - 15))
+    if not force and not checkpoint.rowcount:
+        return
+    for row in db.execute("SELECT n.node,max(n.updated,coalesce(h.watch_from,n.updated)) AS observed "
+                          "FROM nodes n JOIN node_health h USING(node) WHERE n.updated<?", (now - FRESH,)):
+        _mark_lost(db, row["node"], row["observed"] + FRESH, now)
 
 
 def prune(db, now):
@@ -107,27 +119,27 @@ def _text(value):
 
 
 def heartbeat(db, node, previous, now, data):
+    _finish_previous(db, node, previous, now)
     db.execute("INSERT INTO node_health(node,first_heartbeat,helper_version,platform) VALUES (?,?,?,?) "
                "ON CONFLICT(node) DO UPDATE SET helper_version=excluded.helper_version,"
                "platform=excluded.platform,watch_from=NULL",
                (node, now, _text(data.get("helper_version")), _text(data.get("platform"))))
-    sleep = data.get("slept")
-    if previous is not None and isinstance(sleep, dict):
-        start, end = sleep.get("from"), sleep.get("to")
-        if all(type(t) in (float, int) and 0 <= t < 2**53 and math.isfinite(t) for t in (start, end)):
-            start, end = max(start, previous, now - HORIZON), min(end, now)
-            if start < end:
-                old = _event(db, node, start)
-                after = _event(db, node, end)
-                # Reclassify only the current missing-heartbeat interval. A
-                # helper cannot rewrite older history or an explicit stop.
-                stopped = db.execute("SELECT 1 FROM node_events WHERE node=? AND at>=? AND at<=? "
-                                     "AND reason='stopped' LIMIT 1", (node, previous, now)).fetchone()
-                if old and after and not stopped and old["reason"] != "stopped":
-                    db.execute("DELETE FROM node_events WHERE node=? AND at>? AND at<=?", (node, start, end))
-                    _record(db, node, start, "down", "asleep")
-                    if end < now:
-                        _record(db, node, end, after["state"], after["reason"])
+    slept, awake = data.get("slept_seconds"), data.get("awake_seconds_since_wake")
+    if previous is not None and all(type(t) in (float, int) and 0 <= t < 2**53 for t in (slept, awake)):
+        # Both endpoints use the hub clock. Clamp helper-reported durations to
+        # the currently unconfirmed heartbeat interval and retained history.
+        end = now - awake
+        start = max(end - slept, previous, now - HORIZON)
+        if start < end:
+            old = _event(db, node, start)
+            after = _event(db, node, end)
+            stopped = db.execute("SELECT 1 FROM node_events WHERE node=? AND at>=? AND at<=? "
+                                 "AND reason='stopped' LIMIT 1", (node, previous, now)).fetchone()
+            if old and after and not stopped and old["reason"] != "stopped":
+                db.execute("DELETE FROM node_events WHERE node=? AND at>? AND at<=?", (node, start, end))
+                _record(db, node, start, "down", "asleep")
+                if end < now:
+                    _record(db, node, end, after["state"], after["reason"])
     _record(db, node, now, "up")
 
 

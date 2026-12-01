@@ -62,42 +62,49 @@ type heartbeatClocks struct {
 }
 
 type sleepInterval struct {
-	From float64 `json:"from"`
-	To   float64 `json:"to"`
+	startElapsed, wakeElapsed, awakeAtWake time.Duration
 }
 
-func (h *Helper) observeClocks(wall time.Time) {
+func (h *Helper) observeClocks(wall time.Time) (sleptSeconds, awakeSeconds float64) {
 	clock, ok := h.Process.(interface {
 		SleepClocks() (time.Duration, time.Duration, bool)
 	})
 	if !ok {
-		return
+		return 0, 0
 	}
 	awake, elapsed, ok := clock.SleepClocks()
 	previous := h.previousClocks
 	if !ok {
 		h.previousClocks = heartbeatClocks{}
-		return
+		return 0, 0
 	}
 	// Strip Go's embedded monotonic reading before comparing wall times.
 	wall = wall.Round(0)
 	h.previousClocks = heartbeatClocks{wall, awake, elapsed}
-	if previous.wall.IsZero() {
-		return
+	if !previous.wall.IsZero() {
+		asleep := min(wall.Sub(previous.wall), elapsed-previous.elapsed) - (awake - previous.awake)
+		if asleep > 30*time.Second {
+			// Retain the earliest start across any brief, disconnected wakes.
+			start := elapsed - asleep
+			if h.pendingSleep != nil {
+				start = h.pendingSleep.startElapsed
+			}
+			h.pendingSleep = &sleepInterval{startElapsed: start, wakeElapsed: elapsed, awakeAtWake: awake}
+		}
 	}
-	asleep := min(wall.Sub(previous.wall), elapsed-previous.elapsed) - (awake - previous.awake)
-	if asleep > 30*time.Second {
-		end := float64(wall.UnixNano()) / 1e9
-		h.pendingSleep = &sleepInterval{From: end - asleep.Seconds(), To: end}
+	if pending := h.pendingSleep; pending != nil {
+		return (pending.wakeElapsed - pending.startElapsed).Seconds(), (awake - pending.awakeAtWake).Seconds()
 	}
+	return 0, 0
 }
 
 // Drop optional fields only when their exact HTTP encoding would push an
 // otherwise working publication over the request size limit.
-func sessionPublishRequest(rows []map[string]any, errs map[string]string, slept *sleepInterval) (RPCRequest, error) {
+func sessionPublishRequest(rows []map[string]any, errs map[string]string, sleptSeconds, awakeSeconds float64) (RPCRequest, error) {
 	payload := map[string]any{"sessions": rows, "errors": errs, "helper_version": Version, "platform": runtime.GOOS}
-	if slept != nil {
-		payload["slept"] = slept
+	if sleptSeconds > 0 {
+		payload["slept_seconds"] = sleptSeconds
+		payload["awake_seconds_since_wake"] = awakeSeconds
 	}
 	optional := [...]string{"cwd", "tmux", "waiting_for"}
 	for i := 0; ; i++ {

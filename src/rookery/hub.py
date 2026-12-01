@@ -157,7 +157,7 @@ def _repair_optional_publish_values(data):
                         row[field] = None
         rows.append(row)
     data = {**data, "sessions": rows}
-    for field in ("helper_version", "platform", "slept"):
+    for field in ("helper_version", "platform", "slept_seconds", "awake_seconds_since_wake"):
         if field in data:
             try:
                 encoded(data[field])
@@ -322,7 +322,7 @@ class Hub:
                 with contextlib.suppress(Error, sqlite3.Error):
                     with self._tx() as db:
                         now = time.time()
-                        node_history.maintain(db, now)
+                        node_history.maintain(db, now, force=True)
                         db.execute("UPDATE metadata SET value=? WHERE key='hub_observed'", (str(now),))
                 self._monitoring = False
             os.close(self._lock)

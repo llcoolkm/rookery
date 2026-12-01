@@ -449,7 +449,7 @@ a.av:focus-visible { z-index: 1; }
   display: grid;
   gap: 14px;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
-  grid-template-areas: "identity recent" "stats recent" "activity recent" ". partners";
+  grid-template-areas: "identity activity" "stats recent" "partners recent";
 }
 .profile-identity { grid-area: identity; }
 #profile-stats { grid-area: stats; }
@@ -496,12 +496,26 @@ a.av:focus-visible { z-index: 1; }
 #profile-activity svg { display: block; width: 100%; height: auto; max-height: 170px; }
 #profile-activity .sent { fill: var(--submitted); }
 #profile-activity .received { fill: var(--replied); }
+.calendar { overflow-x:auto; }
+.calendar-grid { width:100%; min-width:18rem; border-spacing:2px; table-layout:fixed; }
+.calendar-grid th { color:var(--muted); font-weight:500; text-align:start; font-size:.72rem; white-space:nowrap; }
+.calendar-grid th:first-child { width:2rem; }
+.calendar-grid td { height:clamp(.65rem,1.3vw,1.05rem); padding:0; border-radius:2px; }
+.calendar [data-level="0"] { background:color-mix(in srgb,var(--muted) 12%,var(--solid)); }
+.calendar [data-level="1"] { background:color-mix(in srgb,var(--replied) 30%,var(--solid)); }
+.calendar [data-level="2"] { background:color-mix(in srgb,var(--replied) 53%,var(--solid)); }
+.calendar [data-level="3"] { background:color-mix(in srgb,var(--replied) 76%,var(--solid)); }
+.calendar [data-level="4"] { background:var(--replied); }
+.calendar-legend { display:flex; align-items:center; justify-content:flex-end; gap:3px; margin-top:.4rem; color:var(--muted); font-size:.76rem; }
+.calendar-legend span { margin:0 .2rem; }
+.calendar-legend i { width:.7rem; height:.7rem; border-radius:2px; }
+.activity-period { margin:-.5rem 0 .75rem; font-size:.85rem; color:var(--muted); }
 .activity-legend, .activity-bounds { display:flex; gap:12px; }
 .activity-bounds { justify-content:space-between; }
 .activity-legend span::before { content:""; display:inline-block; width:.65rem; height:.65rem; margin-inline-end:.35rem; background:var(--submitted); }
 .activity-legend .received::before { background: var(--replied); }
 @media (max-width: 48rem) {
-  #profile-content { grid-template-columns: minmax(0, 1fr); grid-template-areas: "identity" "stats" "activity" "recent" "partners"; }
+  #profile-content { grid-template-columns: minmax(0, 1fr); grid-template-areas: "identity" "activity" "stats" "recent" "partners"; }
   #profile-recent { contain: none; }
   .profile-recent-list { overflow: visible; }
   .profile-card { padding: 14px; }
@@ -524,11 +538,17 @@ a.av:focus-visible { z-index: 1; }
 [data-helper="up"] .helper-dot { color:var(--replied); background:currentColor; }
 [data-helper="down"] .helper-dot { color:var(--expired); }
 .nest-history svg { display:block; width:100%; height:.9rem; border-radius:.25rem; margin:.4rem 0 .6rem; }
-.nest-history rect { fill:var(--line); }
-.nest-history rect[data-state="up"] { fill:var(--replied); }
-.nest-history rect[data-state="lost"] { fill:var(--expired); }
-.nest-history rect[data-state="asleep"] { fill:#a5abb4; }
-.nest-history rect[data-state="stopped"] { fill:#59677d; }
+.timeline-ticks { display:grid; grid-template-columns:repeat(3, 1fr); font-size:.78rem; color:var(--muted); }
+.timeline-ticks time:nth-child(2) { text-align:center; }
+.timeline-ticks time:last-child { text-align:end; }
+.timeline-legend { display:flex; flex-wrap:wrap; gap:.3rem 1rem; list-style:none; padding:0; margin:.65rem 0; font-size:.8rem; }
+.timeline-legend li::before { content:""; display:inline-block; width:.65rem; height:.65rem; border-radius:2px; margin-right:.35rem; background:var(--interval-color); }
+.nest-history { --interval-color:var(--line); }
+.nest-history rect { fill:var(--interval-color); }
+.nest-history [data-state="up"] { --interval-color:var(--replied); }
+.nest-history [data-state="lost"] { --interval-color:var(--expired); }
+.nest-history [data-state="asleep"] { --interval-color:#a5abb4; }
+.nest-history [data-state="stopped"] { --interval-color:#59677d; }
 .nest-history summary { cursor:pointer; font-size:.88rem; }
 .nest-history details[open] .session-table-scroll { margin-top:.55rem; max-height:16rem; }
 .nest-rooks { display:flex; flex-wrap:wrap; gap:.75rem 1rem; }

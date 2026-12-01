@@ -6,6 +6,8 @@
   and message activity, including connected helpers with no open sessions.
 - Nest profiles show 7- and 30-day uptime and a 30-day outage timeline.
   Updated helpers report clean shutdowns and detected sleep separately.
+- Rook profiles show activity above recent caws. Rook and nest activity
+  charts show a calendar of daily totals for histories longer than 30 days.
 
 ## 0.4.6
 

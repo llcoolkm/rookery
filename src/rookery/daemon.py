@@ -257,13 +257,20 @@ class Helper:
             clocks = (time.time(), time.monotonic(), time.clock_gettime(time.CLOCK_BOOTTIME))
         except (AttributeError, OSError):
             self.previous_clocks = None
-            return
+            return {}
         previous, self.previous_clocks = self.previous_clocks, clocks
         if previous is not None:
             wall, awake, elapsed = (current - old for current, old in zip(clocks, previous))
             slept = min(wall, elapsed) - awake
             if slept > 30:
-                self.pending_sleep = {"from": clocks[0] - slept, "to": clocks[0]}
+                # Preserve the first suspend through brief offline wakes. All
+                # interval endpoints use kernel clocks, independent of UTC.
+                start = self.pending_sleep[0] if self.pending_sleep else clocks[2] - slept
+                self.pending_sleep = (start, clocks[2], clocks[1])
+        if self.pending_sleep:
+            start, end, awake_at_wake = self.pending_sleep
+            return {'slept_seconds': end - start, 'awake_seconds_since_wake': clocks[1] - awake_at_wake}
+        return {}
 
     def publish(self):
         self.observe_clocks()
@@ -276,8 +283,7 @@ class Helper:
                 for s, extra in zip(self.sessions, details)]
         payload = {'sessions': rows, 'errors': {k: 'discovery unavailable' for k in self.errors},
                    'helper_version': PACKAGE_VERSION, 'platform': platform.system().lower()}
-        if self.pending_sleep:
-            payload['slept'] = self.pending_sleep
+        payload.update(self.observe_clocks())  # Include awake time spent in discovery.
         # Keep ordinary discovery working if a large snapshot's optional
         # details would push it over the hub's request limit.
         for field in ('cwd', 'tmux', 'waiting_for'):

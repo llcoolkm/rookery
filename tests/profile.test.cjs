@@ -38,7 +38,7 @@ test("profile renders offline facts and directional outcomes; unknown keys show 
     };
   }
   const dom = Object.fromEntries(["#profile-view", "#profile-feedback", "#profile-content", "#logo"].map(id => [id, element()]));
-  global.document = {querySelector:id => dom[id], querySelectorAll:() => [], createElement:element};
+  global.document = {querySelector:id => dom[id], querySelectorAll:() => [], createElement:element, createElementNS:(_,tag) => element(tag)};
   const fetchBefore = global.fetch;
   t.after(() => { delete global.document; delete global.window; global.fetch = fetchBefore; });
   const key = "test/codex:00000000-0000-4000-8000-000000000001";
@@ -58,10 +58,10 @@ test("profile renders offline facts and directional outcomes; unknown keys show 
   function all(node) { return [node, ...node.children.flatMap(all)]; }
   await showProfile(key);
   assert.deepEqual(dom["#profile-content"].children.map(n => n.id || n.className),
-    ["profile-card profile-identity", "profile-stats", "profile-activity", "profile-recent", "profile-partners"]);
+    ["profile-card profile-identity", "profile-activity", "profile-stats", "profile-recent", "profile-partners"]);
   const elements = all(dom["#profile-content"]);
   assert.deepEqual(elements.filter(n => n.tag === "h3").map(n => n.textContent),
-    ["Caws", "Daily activity", "Recent caws", "Frequent partners"]);
+    ["Activity", "Caws", "Recent caws", "Frequent partners"]);
   assert.ok(elements.some(n => n.className === "profile-recent-list" && n.children[0].textContent === "No caws recorded."));
   const facts = elements.filter(n => n.tag === "dt").map(n => n.textContent);
   assert.ok(facts.includes("Last seen") && facts.includes("First message"));
@@ -72,9 +72,39 @@ test("profile renders offline facts and directional outcomes; unknown keys show 
   const partner = {id:"other/claude:00000000-0000-4000-8000-000000000002", name:"Partner", provider:"claude", host:"other"};
   const pairId = "00000000-0000-4000-8000-000000000003";
   data.partners = [{session:partner, conversation:pairId, count:5}];
+  const {activity} = await import("../src/rookery/conversations_ui/profile.mjs");
+  // The viewer API chooses the period from the exact observed history span.
+  // Through day 30 it returns daily bars; from day 31 it fills 26 ISO weeks.
+  for (const [age, granularity] of [[30,"day"],[31,"calendar"]]) {
+    const length = age === 30 ? 31 : 182;
+    const start = Date.UTC(2026, 5, 1); // Monday
+    const buckets = Array.from({length}, (_,i) => ({
+      day:new Date(start + i * 86400000).toISOString().slice(0,10), sent:i % 3, received:i % 5,
+    }));
+    const chart = all(activity(buckets, granularity, "test-activity"));
+    const expected = day => day.day + " UTC: " + day.sent + " sent, " + day.received + " received";
+    if (age === 30) {
+      assert.ok(chart.some(n => n.textContent === "per day"));
+      assert.deepEqual(chart.filter(n => n.tag === "g").map(g => g.children[0].textContent), buckets.map(expected));
+    } else {
+      const table = chart.find(n => n.className === "calendar-grid");
+      const [head,body] = table.children;
+      assert.deepEqual(head.children[0].children.slice(1).map(n => n.textContent), Array.from({length:6}, (_, i) => new Intl.DateTimeFormat(undefined,{month:"short",timeZone:"UTC"}).format(Date.UTC(2026,5+i,1))));
+      assert.equal(body.children.length, 7);
+      assert.ok(body.children.every(row => row.children.length === 27));
+      assert.deepEqual(body.children.map(r => r.children[0].children[0].textContent), ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"]);
+      assert.equal(body.children[1].children[2].title, expected(buckets[8]));
+      assert.equal(body.children[1].children[2].children[0].textContent, expected(buckets[8]));
+      assert.deepEqual(new Set(chart.filter(n => n.tag === "td").map(n => n.dataset.level)), new Set([0,1,2,3,4]));
+      assert.ok(chart.some(n => n.className === "calendar-legend"));
+      data.activity = buckets;
+      data.activity_granularity = granularity;
+    }
+  }
   data.session.online = true;
   await showProfile(key);
   assert.ok(all(dom["#profile-content"]).some(n => n.tag === "dt" && n.textContent === "Status since"));
+  assert.ok(all(dom["#profile-content"]).some(n => n.className === "calendar-grid"));
   const partnerRow = all(dom["#profile-content"]).find(n => n.className === "profile-partner");
   const [partnerProfile, conversation] = partnerRow.children;
   assert.equal(partnerProfile.href, "#/session/" + encodeURIComponent(partner.id));

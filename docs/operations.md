@@ -976,8 +976,11 @@ horizontally to see more sessions.
 
 Select a session name or avatar to open its profile. The **Rooks** tab is marked current
 while a profile is open. The profile separates sent and received
-message and delivery counts and shows daily activity, frequent partners and
-recent messages. Median reply time starts at the earlier recorded host receipt
+message and delivery counts and shows activity, frequent partners and
+recent messages. The rook and nest activity charts use daily bars for histories
+up to 30 days. Longer histories use a calendar grid covering the last 26 ISO
+weeks, starting each week on Monday at 00:00 UTC. Each cell gives the date
+and the numbers sent and received. Median reply time starts at the earlier recorded host receipt
 or inbox read. If presence history is unavailable, the latest message supplies
 the last-seen timestamp.
 In a partner row, the name opens the profile and the message count opens
@@ -1008,7 +1011,13 @@ shutdown. After suspend, they report the detected sleep interval on their next
 successful publish. On Linux, both helpers compare wall time and boot time
 with the suspend-excluding monotonic clock. The Windows Go helper compares
 GetTickCount64 with QueryUnbiasedInterruptTime. Both implementations report
-suspend gaps over 30 seconds. On Windows, use `rookery service stop` for
+suspend gaps over 30 seconds. Helpers send durations so the hub can place
+sleep on its own clock. If a helper wakes offline and suspends again before
+a successful heartbeat, its report covers the first suspend through the latest
+wake, including the intervening offline period. Detection is best effort in
+Windows Modern Standby,
+where the unbiased clock can keep advancing. Python on macOS lacks
+CLOCK_BOOTTIME and does not report sleep. On Windows, use `rookery service stop` for
 a graceful scheduled-task shutdown. A forced termination cannot report a
 goodbye. Older helpers can
 still publish. Their version and platform are unknown, and an unexplained
