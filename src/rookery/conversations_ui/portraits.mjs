@@ -3,6 +3,7 @@ import "./themes/themes.js";
 export const themeBase = "/themes";
 export const providers = {claude: "Claude", codex: "Codex", agy: "AGY"};
 const avatarAssignments = {slots: new Map(), online: new Set()};
+const variantListeners = new WeakMap();
 let onlineIds;
 let theme = "corvids-vibrant";
 
@@ -50,9 +51,10 @@ export function namedPortrait(person, detail = "") {
   return link;
 }
 
-export function portrait(person, link = true) {
+export function portrait(person, link = true, onVariant) {
   const tile = link ? profileTarget(person) : document.createElement("span");
   tile.className = "av";
+  if (onVariant) variantListeners.set(tile, onVariant);
   tile.dataset.id = person.id || "";
   if (person.system || person.id === "hub") tile.dataset.system = "true";
   const picture = document.createElement("img");
@@ -84,6 +86,7 @@ export function updatePortraits(roster) {
     if (image.getAttribute("src") !== small) {
       image.srcset = small + " 1x, " + large + " 2x";
       image.src = small;
+      variantListeners.get(tile)?.(theme, window.rookeryAvatarName(theme, person, avatarAssignments.slots));
     }
   }
   const logo = document.querySelector("#logo");

@@ -1,9 +1,11 @@
+import {callCredits} from "./calls.mjs";
 import {nestLink} from "./routing.mjs";
 import {namedPortrait, nameOf, portrait, providerOf, updatePortraits} from "./portraits.mjs";
 
 const date = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "short"});
 const svgNS = "http://www.w3.org/2000/svg";
 let request;
+let stopCall;
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -38,6 +40,67 @@ function fact(list, key, value) {
   list.append(item);
 }
 
+function speciesCall() {
+  const panel = el("div", undefined, "species-call");
+  panel.hidden = true;
+  const button = el("button", undefined, "button call-button");
+  button.type = "button";
+  const icon = svg("svg", {viewBox:"0 0 24 24", fill:"none", stroke:"currentColor", "stroke-width":1.8, "aria-hidden":"true"});
+  icon.append(svg("path", {d:"M4 9h4l5-4v14l-5-4H4z M16 8a6 6 0 0 1 0 8 M19 5a10 10 0 0 1 0 14"}));
+  const label = el("span", "Play call");
+  button.append(icon, label);
+  const credit = el("a", "", "call-credit");
+  const feedback = el("span", "", "call-status");
+  feedback.setAttribute("role", "status");
+  panel.append(button, credit, feedback);
+
+  let species;
+  let activeTheme;
+  let playing;
+  function showState() {
+    const action = playing ? "Stop" : "Play";
+    label.textContent = action + " call";
+    button.setAttribute("aria-label", action + " " + species + " call");
+  }
+  function stop() {
+    const audio = playing;
+    playing = null;
+    audio?.pause();
+    showState();
+  }
+  button.addEventListener("click", () => {
+    if (playing) { stop(); return; }
+    if (!species) return;
+    feedback.textContent = "";
+    const audio = new Audio("/calls/" + species + ".ogg");
+    playing = audio;
+    showState();
+    const failed = () => {
+      if (playing !== audio) return;
+      stop();
+      feedback.textContent = "Call unavailable.";
+    };
+    audio.addEventListener("ended", () => { if (playing === audio) stop(); }, {once:true});
+    audio.addEventListener("error", failed, {once:true});
+    audio.play().catch(failed);
+  });
+  function update(theme, variant) {
+    const next = ["corvids-vibrant","corvids-photo"].includes(theme) && Object.hasOwn(callCredits, variant) ? variant : null;
+    if (theme === activeTheme && next === species) return;
+    activeTheme = theme;
+    species = next;
+    stop();
+    feedback.textContent = "";
+    panel.hidden = !species;
+    if (species) {
+      const info = callCredits[species];
+      credit.textContent = "Call: " + info.recordist + " · " + info.license;
+      credit.href = info.url;
+    }
+  }
+  return {panel, update, stop};
+}
+
 function identity(data) {
   const s = data.session;
   const card = el("section", undefined, "profile-card profile-identity");
@@ -48,11 +111,15 @@ function identity(data) {
   title.tabIndex = -1;
   const byline = el("p", undefined, "profile-byline");
   byline.append(el("span", providerOf(s) + " · "), nestLink(s.host));
-  titles.append(byline, title);
+  const nameRow = el("div", undefined, "profile-name-row");
+  const call = speciesCall();
+  stopCall = call.stop;
+  nameRow.append(title, call.panel);
+  titles.append(byline, nameRow);
   const presence = el("span", s.online ? "Online · " + s.status : "Offline", "profile-presence");
   presence.dataset.status = s.online ? s.status : "offline";
   titles.append(presence);
-  heading.append(portrait(s, false), titles);
+  heading.append(portrait(s, false, call.update), titles);
   const key = el("code", s.id);
   const copy = el("button", "Copy key", "button");
   copy.id = "copy-key";
@@ -253,12 +320,16 @@ function recent(rows) {
 }
 
 export function hideProfile() {
+  stopCall?.();
+  stopCall = null;
   request?.abort();
   request = null;
   document.querySelector("#profile-view").hidden = true;
 }
 
 export async function showProfile(key, focus = false) {
+  stopCall?.();
+  stopCall = null;
   request?.abort();
   const current = new AbortController();
   request = current;
