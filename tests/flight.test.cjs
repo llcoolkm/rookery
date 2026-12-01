@@ -9,10 +9,10 @@ function storage() {
 function environment(t) {
   let now = 0, pending, listeners = [];
   const active = [];
-  function element() {
+  function element(tag) {
     return {
-      children:[], animations:[], attrs:{},
-      append(child) { this.children.push(child); },
+      tag, children:[], animations:[], attrs:{},
+      append(...children) { this.children.push(...children); },
       setAttribute(key, value) { this.attrs[key] = value; },
       animate(frames, options) {
         this.animations.push({frames, options, cancel() { this.cancelled = true; }});
@@ -26,7 +26,7 @@ function environment(t) {
   const globals = {
     sessionStorage:storage(), localStorage:storage(), performance:{timeOrigin:1700000000000, now:() => now},
     matchMedia:() => motion,
-    document:{createElement:element, createElementNS:element, body:{append:node => active.push(node)}},
+    document:{createElement:element, createElementNS:(_,tag) => element(tag), body:{append:node => active.push(node)}},
     setTimeout(cb, delay) { pending = {cb, delay}; return 1; }, clearTimeout() { pending = null; },
   };
   for (const [key, value] of Object.entries(globals)) {
@@ -52,6 +52,21 @@ test("first flock is decorative, removed with its animations, and remembered acr
   const [layer] = env.active;
   assert.equal(layer.attrs["aria-hidden"], "true");
   assert.ok(layer.children.length >= 5 && layer.children.length <= 9);
+  for (const bird of layer.children) {
+    assert.ok(bird.attrs.width >= 34 && bird.attrs.width <= 56);
+    const [drift] = bird.children;
+    const [body, wings] = drift.children;
+    assert.equal(body.tag, "path");
+    assert.equal(body.getAnimations().length, 0);
+    assert.deepEqual(wings.children.map(path => path.tag), ["path", "path"]);
+    assert.notEqual(wings.children[0].attrs.d, wings.children[1].attrs.d);
+    for (const move of [...bird.animations, ...drift.animations]) {
+      assert.ok(move.frames.every(frame => frame.transform.startsWith("translate")));
+    }
+    const [flap] = wings.animations;
+    assert.ok(flap.frames.every(frame => frame.transform.includes("scaleY(")));
+    assert.ok(flap.options.duration >= 220 && flap.options.duration <= 340);
+  }
   const animations = layer.getAnimations();
   assert.equal(animations.length, layer.children.length * 3);
   assert.ok(animations.flatMap(a => a.frames).every(frame => Object.keys(frame).join() === "transform"));

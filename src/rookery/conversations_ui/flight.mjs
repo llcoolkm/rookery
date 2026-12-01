@@ -1,5 +1,7 @@
 const svg = "http://www.w3.org/2000/svg";
-const silhouette = "M2 32 19 24Q24 21 29 20L19 10 10 5 20 8 9 2 22 7 15 0 29 7Q36 11 40 19L46 20Q49 15 55 17L60 20 70 23 58 24Q54 30 45 30L36 31 25 40 19 42 23 36 14 42 20 34 10 40 19 31 3 35Z";
+const body = "M29 36Q42 29 54 32Q59 25 66 27Q72 27 75 32L82 35 74 37Q71 41 65 42Q59 50 47 48Q38 48 30 43L9 48Q3 48 2 43Q0 38 3 35L27 38Z";
+const nearWing = "M51 37Q48 27 46 17L45 4Q44 0 42 3L40 13 37 2Q35 0 34 3L34 13 29 3Q27 1 27 4L29 16 21 7Q18 5 19 9L25 20 16 14Q13 13 15 16Q21 27 31 32L38 40Z";
+const farWing = "M50 38Q54 44 53 53L52 64Q50 68 49 64L48 57 45 68Q43 70 43 66L43 58 38 67Q35 70 36 65L38 57 30 64Q27 66 29 62L34 54 26 58Q23 59 25 56Q30 49 38 45L40 38Z";
 const random = (low, high) => low + Math.random() * (high - low);
 let mode = "first", motion, checked = false, layer, timer, latest;
 const liveKey = "rookery.flight.last";
@@ -14,6 +16,12 @@ function clearFlight() {
   }
 }
 
+function path(outline) {
+  const shape = document.createElementNS(svg, "path");
+  shape.setAttribute("d", outline);
+  return shape;
+}
+
 function fly(count) {
   if (layer || motion.matches || mode === "off") return false;
   layer = document.createElement("div");
@@ -21,23 +29,23 @@ function fly(count) {
   layer.setAttribute("aria-hidden", "true");
   for (let i = 0; i < count; i++) {
     const bird = document.createElementNS(svg, "svg");
-    bird.setAttribute("viewBox", "0 0 72 44");
-    bird.setAttribute("width", random(28, 47));
+    bird.setAttribute("viewBox", "0 0 84 70");
+    bird.setAttribute("width", random(34, 56));
     const drift = document.createElementNS(svg, "g");
-    const wing = document.createElementNS(svg, "path");
-    wing.setAttribute("d", silhouette);
-    drift.append(wing);
+    const wings = document.createElementNS(svg, "g");
+    wings.append(path(farWing), path(nearWing));
+    drift.append(path(body), wings);
     bird.append(drift);
     layer.append(bird);
-    const y = random(7, 63);
+    const y = random(3, 54);
     bird.animate([
-      {transform:"translate(-54px," + y + "px)"},
+      {transform:"translate(-58px," + y + "px)"},
       {transform:"translate(100vw," + y + "px)"},
     ], {duration:random(2450, 2910), delay:i * 65, fill:"both"});
     drift.animate([{transform:"translateY(-3px)"}, {transform:"translateY(3px)"}],
       {duration:random(350, 680), delay:-random(0, 650), easing:"ease-in-out", direction:"alternate", iterations:Infinity});
-    wing.animate([{transform:"scaleY(.5)"}, {transform:"scaleY(1)"}],
-      {duration:random(160, 260), delay:-random(0, 440), easing:"ease-in-out", direction:"alternate", iterations:Infinity});
+    wings.animate([{transform:"scaleY(.32) rotate(-5deg)"}, {transform:"scaleY(1) rotate(3deg)"}],
+      {duration:random(220, 340), delay:-random(0, 440), easing:"ease-in-out", direction:"alternate", iterations:Infinity});
   }
   document.body.append(layer);
   timer = setTimeout(clearFlight, 3450);
