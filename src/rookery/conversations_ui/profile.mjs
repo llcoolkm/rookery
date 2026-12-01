@@ -1,0 +1,209 @@
+import {nameOf, portrait, providerOf, updatePortraits} from "/portraits.mjs";
+
+const date = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "short"});
+const svgNS = "http://www.w3.org/2000/svg";
+let request;
+
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function time(seconds) {
+  if (!Number.isFinite(seconds)) return "Unknown";
+  return date.format(new Date(seconds * 1000));
+}
+
+function duration(seconds) {
+  if (seconds < 60) return Math.round(seconds) + " s";
+  if (seconds < 3600) return Math.round(seconds / 60) + " min";
+  if (seconds < 86400) return Math.round(seconds / 3600) + " h";
+  const days = Math.floor(seconds / 86400);
+  return days + (days === 1 ? " day" : " days");
+}
+
+function section(title, id) {
+  const card = el("section", undefined, "profile-card");
+  if (id) card.id = id;
+  card.append(el("h3", title));
+  return card;
+}
+
+function fact(list, key, value) {
+  const item = el("div");
+  item.append(el("dt", key), el("dd", value));
+  list.append(item);
+}
+
+function identity(data) {
+  const s = data.session;
+  const card = el("section", undefined, "profile-card profile-identity");
+  const heading = el("div", undefined, "profile-heading");
+  const titles = el("div");
+  const title = el("h2", nameOf(s));
+  title.id = "profile-title";
+  title.tabIndex = -1;
+  titles.append(el("p", [providerOf(s), s.host].join(" · "), "profile-byline"), title);
+  const presence = el("span", s.online ? "Online · " + s.status : "Offline", "profile-presence");
+  presence.dataset.status = s.online ? s.status : "offline";
+  titles.append(presence);
+  heading.append(portrait(s, false), titles);
+  const key = el("code", s.id);
+  const copy = el("button", "Copy key", "button");
+  copy.id = "copy-key";
+  copy.type = "button";
+  const feedback = el("span", "", "feedback");
+  feedback.setAttribute("role", "status");
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(s.id);
+      feedback.textContent = "Copied.";
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(key);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      feedback.textContent = "Key selected. Use your browser’s copy command.";
+    }
+  });
+  const keyLine = el("div", undefined, "profile-key");
+  keyLine.append(key, copy, feedback);
+  const facts = el("dl", undefined, "profile-facts");
+  if (Number.isFinite(data.first_seen)) {
+    fact(facts, data.first_seen_source === "first_message" ? "First message" : "First seen", time(data.first_seen));
+    if (Number.isFinite(data.age_seconds)) fact(facts, data.first_seen_source === "first_message" ? "Since first message" : "Age", duration(data.age_seconds));
+  }
+  fact(facts, "Status since", time(s.status_since));
+  fact(facts, "Last seen", time(s.last_seen));
+  card.append(heading, keyLine, facts);
+  return card;
+}
+
+function stats(data) {
+  const card = section("Messages");
+  const table = el("table", undefined, "profile-stats");
+  const header = table.createTHead().insertRow();
+  for (const text of ["", "Sent", "Received"]) header.append(el("th", text));
+  const body = table.createTBody();
+  for (const [label, key] of [["All messages", "total"], ["Asks", "ask"], ["Replies", "reply"], ["Informs", "inform"], ["Open asks", "open"]]) {
+    const row = body.insertRow();
+    const counts = key === "open" ? [data.open_asks.sent, data.open_asks.received] : [data.sent[key], data.received[key]];
+    const th = el("th", label);
+    th.scope = "row";
+    row.append(th, ...counts.map(value => el("td", value)));
+  }
+  card.append(table, el("h4", "Delivery outcomes"));
+  const outcomes = el("dl", undefined, "profile-facts");
+  for (const [key,label] of [["replied","Replied"],["submitted","Submitted"],["expired","Expired"],["failed","Failed"]]) {
+    fact(outcomes, label, data.outcomes[key]);
+  }
+  card.append(outcomes);
+  if (Number.isFinite(data.response_time.median_seconds)) {
+    card.append(el("p", "Median reply time: " + duration(data.response_time.median_seconds) +
+      " across " + data.response_time.samples + " replies.", "profile-note"));
+  }
+  return card;
+}
+
+function svg(tag, attrs, text) {
+  const node = document.createElementNS(svgNS, tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function activity(days) {
+  const card = section("Daily activity", "profile-activity");
+  if (!days.length) { card.append(el("p", "No message activity recorded.")); return card; }
+  const legend = el("div", undefined, "activity-legend");
+  legend.append(el("span", "Sent", "sent"), el("span", "Received", "received"));
+  const chart = svg("svg", {viewBox:"0 0 640 114", role:"img", "aria-labelledby":"activity-title activity-description"});
+  chart.append(svg("title", {id:"activity-title"}, "Sent and received messages per day"),
+    svg("desc", {id:"activity-description"}, "UTC days from " + days[0].day + " through " + days.at(-1).day));
+  const peak = Math.max(1, ...days.map(day => day.sent + day.received));
+  const width = 640 / days.length;
+  for (const [i, day] of days.entries()) {
+    const group = svg("g", {});
+    group.append(svg("title", {}, day.day + " UTC: " + day.sent + " sent, " + day.received + " received"));
+    group.append(svg("rect", {x:i*width,y:0,width,height:114,fill:"transparent"}));
+    let y = 110;
+    for (const kind of ["sent","received"]) {
+      const height = 104 * day[kind] / peak;
+      y -= height;
+      group.append(svg("rect", {class:kind, x:i*width+1, y, width:Math.max(1,width-2), height}));
+    }
+    chart.append(group);
+  }
+  const bounds = el("div", undefined, "activity-bounds");
+  bounds.append(el("span", days[0].day), el("span", days.at(-1).day + " UTC"));
+  card.append(legend, chart, bounds);
+  return card;
+}
+
+function conversationLink(pair, message) {
+  return "#/conversation/" + encodeURIComponent(pair) + (message ? "/" + encodeURIComponent(message) : "");
+}
+
+function partners(rows) {
+  const card = section("Frequent partners", "profile-partners");
+  if (!rows.length) card.append(el("p", "No partners recorded."));
+  for (const row of rows) {
+    const link = el("a", undefined, "profile-partner");
+    link.href = conversationLink(row.conversation);
+    const label = el("span");
+    label.append(el("strong", nameOf(row.session)), el("small", providerOf(row.session) + " · " + row.session.host));
+    link.append(portrait(row.session, false), label, el("span", row.count + (row.count === 1 ? " message" : " messages")));
+    card.append(link);
+  }
+  return card;
+}
+
+function recent(rows) {
+  const card = section("Recent messages", "profile-recent");
+  if (!rows.length) card.append(el("p", "No messages recorded."));
+  for (const row of rows) {
+    const link = el("a", undefined, "profile-recent-link");
+    link.href = conversationLink(row.conversation, row.id);
+    const recipient = (row.direction === "sent" ? "To " : "From ") + nameOf(row.partner);
+    link.append(el("strong", recipient), el("small", [row.kind, row.status, time(row.created)].join(" · ")),
+      el("span", row.body ?? "Body expired", "profile-preview"));
+    card.append(link);
+  }
+  return card;
+}
+
+export function hideProfile() {
+  request?.abort();
+  request = null;
+  document.querySelector("#profile-view").hidden = true;
+}
+
+export async function showProfile(key, focus = false) {
+  request?.abort();
+  const current = new AbortController();
+  request = current;
+  const view = document.querySelector("#profile-view");
+  const content = document.querySelector("#profile-content");
+  const feedback = document.querySelector("#profile-feedback");
+  view.hidden = false;
+  content.replaceChildren();
+  feedback.textContent = "Loading profile…";
+  try {
+    const signal = AbortSignal.any([current.signal, AbortSignal.timeout(15000)]);
+    const response = await fetch("/api/sessions/" + encodeURIComponent(key), {signal, cache:"no-store"});
+    if (current.signal.aborted) return;
+    if (response.status === 404) { feedback.textContent = "Session not found."; return; }
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (current.signal.aborted) return;
+    content.replaceChildren(identity(data), stats(data), activity(data.activity), partners(data.partners), recent(data.recent));
+    feedback.textContent = "";
+    updatePortraits();
+    if (focus) document.querySelector("#profile-title").focus({preventScroll:true});
+  } catch {
+    if (!current.signal.aborted) feedback.textContent = "Could not load this profile. Use Refresh to try again.";
+  }
+}

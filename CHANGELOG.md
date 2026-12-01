@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.4
+
+- The Conversations dashboard shows online sessions in a horizontal strip.
+  Names and status rings remain visible next to the conversation list.
+- Open a session avatar to see its profile, message counts, daily activity,
+  partners and recent conversations.
+
 ## 0.4.3
 
 - Sessions rows show the same themed avatars and provider badges as the

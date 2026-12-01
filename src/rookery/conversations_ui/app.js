@@ -1,6 +1,7 @@
 import {nameOf, portrait, providerOf, providers, sessionPerson, setPortraitTheme, themeBase, updatePortraits} from "/portraits.mjs";
 import {byRecentChange, orderedPair} from "/ordering.mjs";
 import {refreshSessions, showSessions} from "/sessions.js";
+import {hideProfile, showProfile} from "/profile.mjs";
 
 const $ = selector => document.querySelector(selector);
 const workspace = $(".workspace");
@@ -141,22 +142,34 @@ function renderFilters() {
   if (focus) [...filters.children].find(b => b.dataset.filter === focus.filter && b.dataset.value === focus.value)?.focus({preventScroll: true});
 }
 
+const rail = $("#rail");
+function updateRailFade() {
+  rail.classList.toggle("more-left", rail.scrollLeft > 1);
+  rail.classList.toggle("more-right", rail.scrollWidth - rail.clientWidth - rail.scrollLeft > 1);
+}
+rail.addEventListener("scroll", updateRailFade, {passive: true});
+new ResizeObserver(updateRailFade).observe(rail);
+
 function renderRail() {
-  const rail = $("#rail");
+  const focused = rail.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+  const offset = rail.scrollLeft;
   const visible = sessions.filter(session => session.online).sort(byRecentChange);
   const tiles = visible.map(session => {
-    const tile = portrait(sessionPerson(session));
-    const dot = el("i", "dot");
-    dot.dataset.status = session.status;
-    tile.append(dot);
-    tile.setAttribute("role", "img");
-    tile.title += " · " + session.status + " · " + session.id.slice(0, 8);
-    tile.setAttribute("aria-label", tile.title);
+    const person = sessionPerson(session);
+    const tile = portrait(person);
+    tile.classList.add("online-peer");
+    tile.dataset.status = session.status || "unknown";
+    tile.append(el("span", "online-name", nameOf(person)));
+    tile.title += " · " + tile.dataset.status + " · " + session.id.slice(0, 8);
+    tile.setAttribute("aria-label", "View profile: " + tile.title);
     return tile;
   });
   rail.replaceChildren(...tiles);
   if (!tiles.length) rail.append(el("span", "feedback", "None online"));
+  rail.scrollLeft = offset;
+  if (focused) tiles.find(tile => tile.dataset.id === focused)?.focus({preventScroll: true});
   updatePortraits(sessions);
+  updateRailFade();
 }
 
 async function loadRail(force = false) {
@@ -175,15 +188,16 @@ async function loadRail(force = false) {
     }
   } catch {
     if (!request.signal.aborted) {
-      $("#rail").replaceChildren(el("span", "feedback", "Unavailable"));
+      rail.replaceChildren(el("span", "feedback", "Unavailable"));
+      updateRailFade();
       railSignature = undefined;
     }
   } finally { if (railRequest === request) railRequest = null; }
 }
 
 function threadItem(thread) {
-  const item = el("li");
-  const button = el("button", "thread");
+  const item = el("li", "thread");
+  const button = el("button", "thread-choice");
   button.type = "button";
   button.dataset.thread = thread.id;
   button.setAttribute("aria-pressed", selectedId === thread.id);
@@ -199,11 +213,15 @@ function threadItem(thread) {
     const count = el("span", "count", thread.unread);
     count.setAttribute("aria-label", thread.unread + " unread");
     side.append(count);
-    button.classList.add("unread");
+    item.classList.add("unread");
   } else side.append(delivery(thread.status));
-  button.append(pair, content, side);
-  button.addEventListener("click", () => selectThread(thread.id, true));
-  item.append(button);
+  button.append(content, side);
+  button.addEventListener("click", () => {
+    const hash = "#/conversation/" + encodeURIComponent(thread.id);
+    if (location.hash === hash) selectThread(thread.id, true);
+    else location.hash = hash;
+  });
+  item.append(pair, button);
   return item;
 }
 
@@ -229,7 +247,7 @@ async function loadThreads(append = false) {
     loadOlder.hidden = nextBefore == null;
     announce("#list-feedback", threads.size ? "" : activeFilters.size ? "No conversations match these filters." : "No conversations yet.");
     renderFilters();
-    if (!append) {
+    if (!append && !pairRoute()) {
       const next = threads.has(selectedId) ? selectedId : data.threads[0]?.id;
       if (next !== selectedId) workspace.classList.remove("thread-open");
       selectThread(next);
@@ -279,32 +297,39 @@ function renderMessages(messages, firstParticipantId) {
   transcript.replaceChildren(fragment);
   updatePortraits();
   updateTimes();
+  return items;
 }
 
-async function selectThread(id, open = false) {
+async function selectThread(id, open = false, messageId) {
   transcriptRequest?.abort();
   const previous = selectedId;
   selectedId = id;
   for (const b of list.querySelectorAll("[data-thread]")) b.setAttribute("aria-pressed", b.dataset.thread === id);
   if (open) workspace.classList.add("thread-open");
-  const t = threads.get(id);
   const title = $("#transcript-title");
   const meta = $("#participants");
   const pair = $("#chat-pair");
-  pair.replaceChildren();
-  if (!t) {
+  function header(thread) {
+    const [first, second] = orderedPair(thread);
+    pair.replaceChildren(portrait(first), portrait(second));
+    title.textContent = nameOf(first) + " ⇄ " + nameOf(second);
+    meta.textContent = providerOf(first) + " · " + first.host + " ⇄ " + providerOf(second) + " · " + second.host +
+      " · " + thread.count + (thread.count === 1 ? " message" : " messages");
+    meta.hidden = false;
+    return first.id;
+  }
+  const summary = threads.get(id);
+  if (summary) header(summary);
+  else {
     title.textContent = "Transcript";
+    pair.replaceChildren();
     meta.hidden = true;
+  }
+  if (!id) {
     transcript.replaceChildren();
     announce("#transcript-feedback", "Select a conversation to read its messages.");
     return;
   }
-  const [first, second] = orderedPair(t);
-  pair.append(portrait(first), portrait(second));
-  title.textContent = nameOf(first) + " ⇄ " + nameOf(second);
-  meta.textContent = providerOf(first) + " · " + first.host + " ⇄ " + providerOf(second) + " · " + second.host +
-    " · " + t.count + (t.count === 1 ? " message" : " messages");
-  meta.hidden = false;
   if (open && getComputedStyle(back).display !== "none") title.focus({preventScroll: true});
   if (previous !== id) { transcript.replaceChildren(); $("#transcript-scroll").scrollTop = 0; }
   updatePortraits();
@@ -314,7 +339,12 @@ async function selectThread(id, open = false) {
   try {
     const data = await getJSON("/api/conversations/" + encodeURIComponent(id), request);
     if (request.signal.aborted) return;
-    renderMessages(data.messages, first.id);
+    const firstId = data.messages.length ? header({...data.messages[0], count:data.messages.length}) : null;
+    const items = renderMessages(data.messages, firstId);
+    if (messageId && items.has(messageId)) {
+      items.get(messageId).scrollIntoView({block:"center"});
+      items.get(messageId).focus({preventScroll:true});
+    }
     announce("#transcript-feedback", data.messages.length ? "" : "There are no messages in this conversation.");
   } catch {
     if (!request.signal.aborted) announce("#transcript-feedback", "Could not load this transcript. Use Refresh to try again.", true);
@@ -380,6 +410,12 @@ document.addEventListener("keydown", event => {
 });
 dark.addEventListener("change", renderSettings);
 
+// A manual filter starts browsing the matching list. Explicit pair links
+// still work independently of the current list page and survive Refresh.
+function leavePairRoute() {
+  if (pairRoute()) history.replaceState(null, "", "#conversations");
+}
+
 filters.addEventListener("click", event => {
   const b = event.target.closest("[data-filter]");
   if (!b) return;
@@ -387,10 +423,12 @@ filters.addEventListener("click", event => {
   if (activeFilters.get(filter) === value) activeFilters.delete(filter);
   else activeFilters.set(filter, value);
   clearTimeout(filterTimer);
+  leavePairRoute();
   renderFilters();
   loadThreads();
 });
 search.addEventListener("input", () => {
+  leavePairRoute();
   const q = search.value.trim();
   if (q) activeFilters.set("q", q); else activeFilters.delete("q");
   clearTimeout(filterTimer);
@@ -399,30 +437,76 @@ search.addEventListener("input", () => {
   filterTimer = setTimeout(() => loadThreads(), 150);
 });
 $("#refresh").addEventListener("click", () => {
-  if (workspace.hidden) refreshSessions();
-  else { loadThreads(); loadRail(); }
+  if (profileRoute() !== null) { showProfile(profileRoute()); loadRail(true); }
+  else if (workspace.hidden) refreshSessions();
+  else {
+    loadThreads();
+    loadRail();
+    const pair = pairRoute();
+    if (pair) selectThread(pair[0], false, pair[1]);
+  }
 });
 loadOlder.addEventListener("click", () => loadThreads(true));
 back.addEventListener("click", () => {
   workspace.classList.remove("thread-open");
+  leavePairRoute();
   list.querySelector('[aria-pressed="true"]')?.focus();
 });
 
-function showPage() {
+function profileRoute() {
+  const prefix = "#/session/";
+  if (!location.hash.startsWith(prefix)) return null;
+  try { return decodeURIComponent(location.hash.slice(prefix.length)); }
+  catch { return ""; }
+}
+
+function pairRoute() {
+  const match = /^#\/conversation\/([0-9a-f-]+)(?:\/([0-9a-f-]+))?$/.exec(location.hash);
+  return match && match.slice(1);
+}
+
+function showPage(event) {
+  const profile = profileRoute();
   const isSessions = location.hash === "#sessions";
-  workspace.hidden = isSessions;
-  search.closest(".search")?.toggleAttribute("hidden", isSessions);
-  $("#dashboard-title").textContent = isSessions ? "Sessions" : "Conversations";
+  workspace.hidden = isSessions || profile !== null;
+  search.closest(".search")?.toggleAttribute("hidden", workspace.hidden);
+  $("#dashboard-title").textContent = profile !== null ? "Session profile" : isSessions ? "Sessions" : "Conversations";
   document.title = $("#dashboard-title").textContent + " · Rookery";
-  $(isSessions ? "#conversations-link" : "#sessions-link").removeAttribute("aria-current");
-  $(isSessions ? "#sessions-link" : "#conversations-link").setAttribute("aria-current", "page");
+  for (const [link, current] of [["#sessions-link", isSessions], ["#conversations-link", !workspace.hidden]]) {
+    if (current) $(link).setAttribute("aria-current", "page");
+    else $(link).removeAttribute("aria-current");
+  }
   showSessions(isSessions);
   window.clearInterval(railTimer);
+  if (workspace.hidden) {
+    clearTimeout(filterTimer);
+    listRequest?.abort();
+    transcriptRequest?.abort();
+  }
+  if (profile !== null) {
+    const previous = history.state?.profileBack ?? (event?.oldURL ? new URL(event.oldURL).hash : "#sessions");
+    history.replaceState({profileBack:previous}, "");
+    const from = $("#profile-back");
+    from.href = previous || "#conversations";
+    from.textContent = previous === "#sessions" ? "← Back to Sessions" : previous.startsWith("#/session/") ? "← Back to profile" : "← Back to Conversations";
+    loadRail(true);
+    showProfile(profile, true);
+    return;
+  }
+  hideProfile();
   if (isSessions) { railRequest?.abort(); railRequest = null; }
   else {
     loadRail(true);
     railTimer = window.setInterval(() => { loadRail(); updateTimes(); }, 15000);
-    if (!haveThreads && !listRequest) loadThreads();
+    if (!haveThreads) loadThreads();
+    const pair = pairRoute();
+    if (pair) selectThread(pair[0], true, pair[1]);
+    else {
+      workspace.classList.remove("thread-open");
+      if (haveThreads && (!threads.has(selectedId) || !transcript.childElementCount)) {
+        selectThread(threads.has(selectedId) ? selectedId : threads.keys().next().value);
+      }
+    }
   }
 }
 

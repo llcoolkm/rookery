@@ -17,8 +17,13 @@ export function setPortraitTheme(selected) {
   updatePortraits();
 }
 
-export function portrait(person) {
-  const tile = document.createElement("span");
+export function portrait(person, link = true) {
+  const hasProfile = link && person.id && !person.system && person.id !== "hub";
+  const tile = document.createElement(hasProfile ? "a" : "span");
+  if (hasProfile) {
+    tile.href = "#/session/" + encodeURIComponent(person.id);
+    tile.setAttribute("aria-label", "View profile for " + description(person));
+  }
   tile.className = "av";
   tile.dataset.id = person.id || "";
   if (person.system || person.id === "hub") tile.dataset.system = "true";

@@ -4,12 +4,14 @@ import base64
 import binascii
 import re
 import time
+from datetime import date, timedelta
 from pathlib import Path
+from statistics import median
 from urllib.parse import parse_qs
 
-from .common import NODE, canonical_id
+from .common import NODE, address, canonical_id
 from .core import Error
-from .hub import MESSAGE_BODY_RETENTION, TERMINAL, Unavailable, authenticate_hash_file, display_session_name, encoded
+from .hub import MESSAGE_BODY_RETENTION, TERMINAL, Unavailable, _session_presence, authenticate_hash_file, display_session_name, encoded
 
 PAGE_SIZE = 40
 PROVIDERS = {"claude", "codex", "agy"}
@@ -21,6 +23,7 @@ ASSETS = {
     "/app.js": ("app.js", b"text/javascript; charset=utf-8"),
     "/themes/themes.js": ("themes/themes.js", b"text/javascript; charset=utf-8"),
     "/ordering.mjs": ("ordering.mjs", b"text/javascript; charset=utf-8"),
+    "/profile.mjs": ("profile.mjs", b"text/javascript; charset=utf-8"),
     "/portraits.mjs": ("portraits.mjs", b"text/javascript; charset=utf-8"),
     "/sessions.js": ("sessions.js", b"text/javascript; charset=utf-8"),
     "/style.css": ("style.css", b"text/css; charset=utf-8"),
@@ -170,6 +173,95 @@ def _transcript(hub, thread_id):
         } for row in rows]}
 
 
+def _session_profile(hub, key):
+    node, _, _ = address(key)
+    now = time.time()
+    # The hub records the latest presence observation, not session creation or
+    # historical online intervals. Retained message metadata supplies the dates.
+    today = int(now // 86400)
+    day_counts = {}
+    totals = {direction: {"total": 0, "ask": 0, "reply": 0, "inform": 0} for direction in ("sent", "received")}
+    open_asks = {"sent": 0, "received": 0}
+    outcomes = dict.fromkeys(("replied", "submitted", "expired", "failed"), 0)
+    partners, recent, reply_seconds = {}, [], []
+    first_seen = None
+    with hub._tx(write=False) as db:
+        row = db.execute("SELECT data,updated,live FROM sessions WHERE key=?", (key,)).fetchone()
+        presence = _session_presence(row, now) if row else {}
+        session = {**_participant(key, presence.get("name")), "online": presence.get("online", False),
+                   "status": presence.get("status", "unknown"), "status_since": presence.get("status_since"),
+                   "last_seen": row["updated"] if row else None}
+        rows = db.execute("""
+            WITH activity AS (
+                SELECT seq, id, status, expires, json_extract(data,'$.created') AS created,
+                    json_extract(data,'$.kind') AS kind, json_extract(data,'$.in_reply_to') AS parent,
+                    CASE WHEN json_extract(data,'$.sender')=:key THEN 'sent' ELSE 'received' END AS direction,
+                    CASE WHEN json_extract(data,'$.sender')=:key THEN json_extract(data,'$.recipient')
+                         ELSE json_extract(data,'$.sender') END AS partner
+                FROM messages
+                WHERE (sender_node=:node AND json_extract(data,'$.sender')=:key)
+                   OR (recipient_node=:node AND json_extract(data,'$.recipient')=:key)
+            )
+            SELECT a.*, json_extract(s.data,'$.name') AS partner_name,
+                first_value(a.id) OVER (PARTITION BY a.partner ORDER BY a.seq) AS pair_id,
+                coalesce(json_extract(ask.data,'$.received_at'),json_extract(ask.data,'$.read_at')) AS received_at
+            FROM activity a
+            LEFT JOIN sessions s ON s.key=a.partner
+            LEFT JOIN messages ask ON a.kind='reply' AND a.direction='sent' AND ask.id=a.parent
+                AND json_extract(ask.data,'$.kind')='ask' AND json_extract(ask.data,'$.recipient')=:key
+            ORDER BY a.created DESC,a.seq DESC
+            """, {"node": node, "key": key})
+        for item in rows:
+            direction, kind, status = item["direction"], item["kind"], item["status"]
+            totals[direction]["total"] += 1
+            totals[direction][kind] += 1
+            if status in outcomes:
+                outcomes[status] += 1
+            if kind == "ask" and item["expires"] > now and status not in {"replied", "expired", "failed", "cancelled"}:
+                open_asks[direction] += 1
+            created = item["created"]
+            first_seen = created  # Newest first.
+            if item["received_at"] is not None and item["received_at"] <= created:
+                reply_seconds.append(created - item["received_at"])
+            day = int(created // 86400)
+            if today - 89 <= day <= today:
+                day_counts.setdefault(day, {"sent": 0, "received": 0})[direction] += 1
+            partner_key = item["partner"]
+            if partner_key not in partners:
+                partners[partner_key] = {"session": _participant(partner_key, item["partner_name"]),
+                                         "count": 0, "conversation": item["pair_id"]}
+            partner = partners[partner_key]
+            partner["count"] += 1
+            if len(recent) < 10:
+                recent.append({"id": item["id"], "created": created, "direction": direction,
+                               "kind": kind, "status": status, "partner": partner["session"],
+                               "conversation": item["pair_id"]})
+        if not row and not recent:
+            return None
+        if recent:
+            # Load bodies only for the activity rows actually shown. Use the
+            # transcript's retention cutoff even when maintenance has not run.
+            ids = [m["id"] for m in recent]
+            marks = ",".join("?" for _ in ids)
+            bodies = dict(db.execute(f"""
+                SELECT id, CASE WHEN retained=1 AND (terminal_at IS NULL OR terminal_at>=?)
+                                THEN json_extract(data,'$.body') END
+                FROM messages WHERE id IN ({marks})
+                """, (now - MESSAGE_BODY_RETENTION, *ids)))
+            for message in recent:
+                message["body"] = bodies[message["id"]]
+    days = range(max(int(first_seen // 86400), today - 89), today + 1) if first_seen is not None else ()
+    activity = [{"day": (date(1970, 1, 1) + timedelta(days=day)).isoformat(),
+                 **day_counts.get(day, {"sent": 0, "received": 0})} for day in days]
+    return {"session": session, **totals, "open_asks": open_asks, "outcomes": outcomes,
+            "first_seen": first_seen, "first_seen_source": "first_message" if first_seen is not None else None,
+            "age_seconds": max(0, now - first_seen) if first_seen is not None else None, "activity": activity,
+            "response_time": {"samples": len(reply_seconds), "median_seconds": median(reply_seconds)
+                              if len(reply_seconds) >= 3 else None},
+            "partners": sorted(partners.values(), key=lambda p: (-p["count"], p["session"]["id"]))[:8],
+            "recent": recent}
+
+
 def _authorized(headers, password_hashes):
     values = [value for key, value in headers if key == b"authorization"]
     if len(values) != 1 or not values[0].startswith(b"Basic ") or len(values[0]) > 5500:
@@ -246,6 +338,12 @@ def create_conversations_app(hub, password_hashes, hosts=()):
                 await respond(200, await asyncio.to_thread(_thread_page, hub, scope.get("query_string", b"")))
             elif path == "/sessions":
                 await respond(200, {"sessions": await asyncio.to_thread(hub.fleet_sessions)})
+            elif path.startswith("/api/sessions/"):
+                profile = await asyncio.to_thread(_session_profile, hub, path.removeprefix("/api/sessions/"))
+                if profile is None:
+                    await respond(404, {"error": "session not found"})
+                else:
+                    await respond(200, profile)
             elif path.startswith("/api/conversations/"):
                 result = await asyncio.to_thread(_transcript, hub, path.removeprefix("/api/conversations/"))
                 if result["messages"]:
