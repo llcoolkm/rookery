@@ -48,8 +48,9 @@ function health(node) {
   return badge;
 }
 
-function card(title) {
+function card(title, id) {
   const section = el("section", undefined, "profile-card nest-card");
+  section.id = id;
   section.append(el("h3", title));
   return section;
 }
@@ -100,7 +101,7 @@ function overview(nodes) {
 
 function identity(data) {
   const n = data.nest;
-  const section = card("Helper");
+  const section = card("Helper", "nest-identity");
   section.append(health(n));
   const facts = el("dl", undefined, "profile-facts");
   fact(facts, n.connected ? "Connected since" : "Down since", time(n.state_since));
@@ -169,7 +170,7 @@ function timeline(intervals) {
 }
 
 function uptime(data) {
-  const section = card("Helper uptime");
+  const section = card("Helper uptime", "nest-uptime");
   const t = table(["Period", "Uptime", "Lost", "Asleep", "Stopped", "Unobserved"]);
   const body = t.createTBody();
   for (const [label, key] of [["7 days", "7d"], ["30 days","30d"]]) {
@@ -184,7 +185,7 @@ function uptime(data) {
 
 function detail(data) {
   const grid = el("div", undefined, "nest-grid");
-  const rooks = card("Rooks");
+  const rooks = card("Rooks", "nest-roster");
   const roster = el("div", undefined, "nest-rooks");
   for (const s of [...data.rooks].sort(byRecentChange)) {
     const link = namedPortrait(sessionPerson(s), s.provider + " · " + (s.online ? s.status : "offline"));
@@ -194,7 +195,7 @@ function detail(data) {
   rooks.append(data.rooks.length ? roster : el("p", "No rooks recorded."));
   const caws = activity(data.activity, data.activity_granularity, "nest-activity");
   caws.querySelector(".activity-period").after(el("p", data.sent + " caws sent · " + data.received + " received (all retained)", "nest-caw-counts"));
-  const partners = card("Frequent nests");
+  const partners = card("Frequent nests", "nest-partners");
   if (!data.partners.length) partners.append(el("p", "No partner nests recorded."));
   else {
     const t = table(["Nest", "Sent", "Received", "Total"]);
@@ -202,7 +203,7 @@ function detail(data) {
     for (const p of data.partners) tableRow(body, [p.available === false ? p.node : nestLink(p.node), p.sent, p.received, p.count]);
     partners.append(scrollTable(t));
   }
-  grid.append(identity(data), uptime(data), caws, rooks, partners);
+  grid.append(identity(data), caws, uptime(data), rooks, partners);
   return grid;
 }
 
