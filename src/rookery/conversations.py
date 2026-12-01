@@ -21,6 +21,7 @@ ASSETS = {
     "/app.js": ("app.js", b"text/javascript; charset=utf-8"),
     "/themes/themes.js": ("themes/themes.js", b"text/javascript; charset=utf-8"),
     "/ordering.mjs": ("ordering.mjs", b"text/javascript; charset=utf-8"),
+    "/portraits.mjs": ("portraits.mjs", b"text/javascript; charset=utf-8"),
     "/sessions.js": ("sessions.js", b"text/javascript; charset=utf-8"),
     "/style.css": ("style.css", b"text/css; charset=utf-8"),
 }

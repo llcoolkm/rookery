@@ -72,3 +72,43 @@ test("promoting historical peers preserves incumbents and other uncontested cach
   rookeryAssign(next.reverse(), [], size, state);
   assert.deepEqual(slots, after);
 });
+
+test("a direct Sessions visit uses the same slot and badge as rail and chat through theme changes", async t => {
+  const {portrait, sessionPerson, setPortraitTheme, updatePortraits} =
+    await import("../src/rookery/conversations_ui/portraits.mjs");
+  const tiles = [];
+  function element() {
+    return {
+      children: [], dataset: {}, classList: {toggle() {}},
+      append(child) { this.children.push(child); },
+      querySelector(selector) { return this.children.find(child => child.className === selector.slice(1)); },
+      getAttribute(key) { return this[key] ?? null; },
+    };
+  }
+  const logo = element();
+  global.document = {createElement: element, querySelectorAll: () => tiles, querySelector: () => logo};
+  t.after(() => { delete global.document; });
+  const roster = [];
+  for (let i = 0; roster.length < 2; i++) {
+    const session = {node: "host", provider: "codex", id: String(i), name: "Twin", online: true};
+    if (rookeryVariant(sessionPerson(session).id, 8) === 0) roster.push(session);
+  }
+  const rows = roster.map(s => portrait(sessionPerson(s)));
+  tiles.push(...rows);
+  updatePortraits(roster);
+  assert.notEqual(rows[0].querySelector(".a").src, rows[1].querySelector(".a").src);
+  const target = roster[1];
+  const rail = portrait(sessionPerson(target));
+  const chat = portrait({id: `host/codex:${target.id}`, host: "host", provider: "codex", name: "Twin"});
+  tiles.push(rail, chat);
+  for (const theme of ["corvids-vibrant", "emblems"]) {
+    setPortraitTheme(theme);
+    const src = rows[1].querySelector(".a").src;
+    assert.ok(src.startsWith("/themes/" + theme + "/64/"));
+    assert.notEqual(src, rows[0].querySelector(".a").src);
+    for (const view of [rows[1], rail, chat]) {
+      assert.equal(view.querySelector(".a").src, src);
+      assert.equal(view.querySelector(".b").src, "/themes/badges/codex.svg");
+    }
+  }
+});

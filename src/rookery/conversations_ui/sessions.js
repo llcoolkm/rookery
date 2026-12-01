@@ -1,3 +1,4 @@
+import {portrait, sessionPerson, updatePortraits} from "/portraits.mjs";
 import {byRecentChange} from "/ordering.mjs";
 
 const view = document.querySelector("#session-view");
@@ -73,7 +74,11 @@ function renderRow(session) {
   const row = document.createElement("tr");
   row.dataset.status = current;
 
-  const name = label("th", session.name || session.id);
+  const name = document.createElement("th");
+  const identity = document.createElement("span");
+  identity.className = "session-name";
+  identity.append(portrait(sessionPerson(session)), label("span", session.name || session.id));
+  name.append(identity);
   name.scope = "row";
   name.title = session.id;
   const status = label("span", statuses.get(current));
@@ -101,12 +106,13 @@ function renderRow(session) {
   return row;
 }
 
-function renderTable() {
+function renderTable(roster) {
   const visible = sessions.filter(session => session.online || showOffline.checked).sort(byRecentChange);
   const fragment = document.createDocumentFragment();
   for (const session of visible) fragment.append(renderRow(session));
   rows.replaceChildren(fragment);
   table.hidden = visible.length === 0;
+  updatePortraits(roster);
   updateElapsedTimes();
 }
 
@@ -123,7 +129,7 @@ function renderFeedback() {
   }
 }
 
-export async function refreshSessions() {
+export async function refreshSessions(force = false) {
   if (view.hidden || request) return;
   const pending = new AbortController();
   request = pending;
@@ -137,10 +143,10 @@ export async function refreshSessions() {
     if (pending.signal.aborted) return;
     if (!Array.isArray(data.sessions)) throw new Error("Invalid sessions response");
     const nextSignature = JSON.stringify(data.sessions);
-    if (signature !== nextSignature) {
+    if (force || signature !== nextSignature) {
       sessions = data.sessions;
       renderCounts();
-      renderTable();
+      renderTable(sessions);
       signature = nextSignature;
     }
     refreshFailed = false;
@@ -159,7 +165,7 @@ export function showSessions(visible) {
   if (view.hidden === !visible) return;
   view.hidden = !visible;
   if (visible) {
-    refreshSessions();
+    refreshSessions(true);
     poller = window.setInterval(refreshSessions, 5000);
   } else {
     window.clearInterval(poller);
