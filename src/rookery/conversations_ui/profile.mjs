@@ -1,4 +1,4 @@
-import {nameOf, portrait, providerOf, updatePortraits} from "/portraits.mjs";
+import {nameOf, portrait, providerOf, updatePortraits} from "./portraits.mjs";
 
 const date = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "short"});
 const svgNS = "http://www.w3.org/2000/svg";
@@ -76,7 +76,7 @@ function identity(data) {
     fact(facts, data.first_seen_source === "first_message" ? "First message" : "First seen", time(data.first_seen));
     if (Number.isFinite(data.age_seconds)) fact(facts, data.first_seen_source === "first_message" ? "Since first message" : "Age", duration(data.age_seconds));
   }
-  fact(facts, "Status since", time(s.status_since));
+  if (s.online) fact(facts, "Status since", time(s.status_since));
   fact(facts, "Last seen", time(s.last_seen));
   card.append(heading, keyLine, facts);
   return card;
@@ -84,23 +84,25 @@ function identity(data) {
 
 function stats(data) {
   const card = section("Messages");
-  const table = el("table", undefined, "profile-stats");
-  const header = table.createTHead().insertRow();
-  for (const text of ["", "Sent", "Received"]) header.append(el("th", text));
-  const body = table.createTBody();
-  for (const [label, key] of [["All messages", "total"], ["Asks", "ask"], ["Replies", "reply"], ["Informs", "inform"], ["Open asks", "open"]]) {
-    const row = body.insertRow();
-    const counts = key === "open" ? [data.open_asks.sent, data.open_asks.received] : [data.sent[key], data.received[key]];
-    const th = el("th", label);
-    th.scope = "row";
-    row.append(th, ...counts.map(value => el("td", value)));
+  function countTable(rows) {
+    const table = el("table", undefined, "profile-stats");
+    const header = table.createTHead().insertRow();
+    for (const text of ["", "Sent", "Received"]) header.append(el("th", text));
+    const body = table.createTBody();
+    for (const [label, sent, received] of rows) {
+      const row = body.insertRow();
+      const th = el("th", label);
+      th.scope = "row";
+      row.append(th, el("td", sent), el("td", received));
+    }
+    return table;
   }
-  card.append(table, el("h4", "Delivery outcomes"));
-  const outcomes = el("dl", undefined, "profile-facts");
-  for (const [key,label] of [["replied","Replied"],["submitted","Submitted"],["expired","Expired"],["failed","Failed"]]) {
-    fact(outcomes, label, data.outcomes[key]);
-  }
-  card.append(outcomes);
+  const kinds = [["All messages", "total"], ["Asks", "ask"], ["Replies", "reply"], ["Informs", "inform"]];
+  const messages = kinds.map(([label, key]) => [label, data.sent[key], data.received[key]]);
+  messages.push(["Open asks", data.open_asks.sent, data.open_asks.received]);
+  const statuses = ["replied", "submitted", "expired", "failed", "uncertain", "acknowledged", "cancelled"];
+  const outcomes = statuses.map(key => [key[0].toUpperCase() + key.slice(1), data.outcomes.sent[key], data.outcomes.received[key]]);
+  card.append(countTable(messages), el("h4", "Delivery outcomes"), countTable(outcomes));
   if (Number.isFinite(data.response_time.median_seconds)) {
     card.append(el("p", "Median reply time: " + duration(data.response_time.median_seconds) +
       " across " + data.response_time.samples + " replies.", "profile-note"));

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.5
+
+- Session profiles show separate sent and received delivery outcomes. Reply
+  times use the earlier recorded host receipt or inbox read.
+- Profile queries use indexed session keys and limit recent activity and
+  partner results. Dashboard navigation reuses the online session list.
+
 ## 0.4.4
 
 - The Conversations dashboard shows online sessions in a horizontal strip.

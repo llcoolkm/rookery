@@ -2,16 +2,18 @@ import asyncio
 import base64
 from datetime import datetime, timezone
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
+import socket
 import stat
 import tempfile
 import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 import uuid
 
 from rookery.conversations import _participant, _session_profile, _thread_page, _transcript, create_conversations_app
@@ -360,6 +362,9 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
                 if index == 1:
                     self.hub.call('server', 'read', {'actor': target, 'message_ids': [ask['id']]})
                 elif index > 1:
+                    if index == 3:
+                        self.hub.call('server', 'read', {'actor': target, 'message_ids': [ask['id']]})
+                        clock.return_value += 3
                     self.hub.call('server', 'received', {'message_id': ask['id']})
                 clock.return_value += delay
                 self.hub.call('server', 'reply', {'actor': target, 'message_id': ask['id'], 'body': 'reply',
@@ -377,9 +382,10 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
             profile = _session_profile(self.hub, target)
             self.assertEqual(profile['sent'], {'total': 5, 'reply': 4, 'ask': 1, 'inform': 0})
             self.assertEqual(profile['received'], {'total': 6, 'reply': 0, 'ask': 5, 'inform': 1})
-            self.assertEqual(profile['outcomes'], {'replied': 4, 'submitted': 0, 'failed': 0, 'expired': 0})
+            zero = dict.fromkeys(('replied', 'submitted', 'failed', 'expired', 'uncertain', 'acknowledged', 'cancelled'), 0)
+            self.assertEqual(profile['outcomes'], {'sent': zero, 'received': {**zero, 'replied': 4}})
             self.assertEqual(profile['open_asks'], {'sent': 1, 'received': 1})
-            self.assertEqual(profile['response_time'], {'samples': 3, 'median_seconds': 8})
+            self.assertEqual(profile['response_time'], {'samples': 3, 'median_seconds': 11})
             self.assertEqual([(p['session']['id'], p['count'], p['conversation']) for p in profile['partners']],
                              [(peer, 10, first_id), (other, 1, other_id)])
             self.assertEqual(len(profile['recent']), 10)
@@ -389,7 +395,7 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
 
             self.hub.call('server', 'publish', {'sessions': [
                 {'id': target.split(':')[1], 'provider': 'claude', 'name': 'Reviewer', 'status': 'idle'}]})
-            for status in ('submitted', 'failed', 'expired'):
+            for status in ('submitted', 'failed', 'uncertain', 'expired'):
                 mid = str(uuid.uuid4())
                 self.hub.call('server', 'send', {'actor': peer, 'to': target, 'kind': 'inform',
                                                  'id': mid, 'body': status, 'ttl': 5})
@@ -400,8 +406,74 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
                     claim = self.hub.call('server', 'claim', {'message_id': mid})['delivery']
                     self.hub.call('server', 'result', {'message_id': mid, 'claim_id': claim['claim_id'],
                                                        'status': status})
+            for status in ('acknowledged', 'cancelled'):
+                mid = str(uuid.uuid4())
+                self.hub.call('server', 'send', {'actor': target, 'to': peer, 'kind': 'inform',
+                                                 'id': mid, 'body': status})
+                if status == 'acknowledged':
+                    self.hub.call('server', 'ack', {'actor': peer, 'message_id': mid})
+                else:
+                    self.hub.call('server', 'reconcile', {'message_id': mid, 'action': 'cancel'})
             self.assertEqual(_session_profile(self.hub, target)['outcomes'],
-                             {'replied': 4, 'submitted': 1, 'failed': 1, 'expired': 1})
+                             {'sent': {**zero, 'acknowledged': 1, 'cancelled': 1},
+                              'received': {**zero, 'replied': 4, 'submitted': 1, 'failed': 1,
+                                           'uncertain': 1, 'expired': 1}})
+
+    def test_profile_partner_cap_preserves_recent_pair_links(self):
+        rows = [{'id': str(uuid.uuid4()), 'provider': 'codex', 'status': 'idle'} for _ in range(11)]
+        self.hub.call('server', 'publish', {'sessions': rows})
+        keys = sorted('server/codex:' + row['id'] for row in rows)
+        for key in keys:
+            self.hub.call('server', 'enroll', {'target': key})
+        target, *peers = keys
+        handles = {}
+        for peer in peers:
+            msg = self.hub.call('server', 'send', {'actor': target, 'to': peer,
+                                                   'id': str(uuid.uuid4()), 'body': 'first'})
+            handles[peer] = msg['id']
+        self.hub.call('server', 'send', {'actor': peers[-1], 'to': target,
+                                         'id': str(uuid.uuid4()), 'body': 'newest'})
+        profile = _session_profile(self.hub, target)
+        self.assertEqual([p['session']['id'] for p in profile['partners']], [peers[-1], *peers[:7]])
+        self.assertEqual(len(profile['recent']), 10)
+        self.assertEqual(profile['recent'][0]['body'], 'newest')
+        for message in profile['recent']:
+            self.assertEqual(message['conversation'], handles[message['partner']['id']])
+
+    @unittest.skipUnless(importlib.util.find_spec('uvicorn'), 'requires the hub extra')
+    async def test_profile_encoded_key_through_http_server(self):
+        import uvicorn
+        key, _, _ = self._profile_sessions()
+        hashes = self.root / 'viewer.json'
+        hashes.write_text(json.dumps({'viewer': hashlib.sha256(self.token.encode()).hexdigest()}))
+        hashes.chmod(0o600)
+        app = create_conversations_app(self.hub, hashes)
+        server = uvicorn.Server(uvicorn.Config(app, lifespan='off', log_level='error', http='h11', ws='none'))
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            task = asyncio.create_task(server.serve(sockets=[sock]))
+            try:
+                async with asyncio.timeout(5):
+                    while not server.started:
+                        if task.done():
+                            await task
+                            self.fail('server exited before startup')
+                        await asyncio.sleep(.01)
+                    reader, writer = await asyncio.open_connection(*sock.getsockname())
+                    try:
+                        credential = base64.b64encode(f'viewer:{self.token}'.encode()).decode()
+                        writer.write((f"GET /api/sessions/{quote(key, safe='')} HTTP/1.0\r\n"
+                                      f"Host: localhost\r\nAuthorization: Basic {credential}\r\n\r\n").encode())
+                        await writer.drain()
+                        head, body = (await reader.read()).split(b'\r\n\r\n', 1)
+                        self.assertIn(b' 200 ', head.splitlines()[0])
+                        self.assertEqual(json.loads(body)['session']['id'], key)
+                    finally:
+                        writer.close()
+                        await writer.wait_closed()
+            finally:
+                server.should_exit = True
+                await task
 
     async def test_profile_auth_unknown_retention_and_activity_window(self):
         hashes = self.root / 'viewer.json'
@@ -458,7 +530,8 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
             self.hub.maintain()
             status, archived = await profile(target, auth)
             self.assertEqual(status, 200)  # directory row gone, history still known
-            self.assertIsNone(archived['session']['last_seen'])
+            self.assertEqual(archived['session']['last_seen'], first + 2 * 86400)
+            self.assertIsNone(archived['session']['status_since'])
             self.assertEqual(archived['first_seen'], first)
             self.assertEqual((await profile(empty, auth))[0], 404)
 

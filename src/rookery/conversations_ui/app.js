@@ -1,4 +1,5 @@
-import {nameOf, portrait, providerOf, providers, sessionPerson, setPortraitTheme, themeBase, updatePortraits} from "/portraits.mjs";
+import {dashboardRoute} from "/routing.mjs";
+import {hasPortraitRoster, nameOf, portrait, providerOf, providers, sessionPerson, setPortraitTheme, themeBase, updatePortraits} from "/portraits.mjs";
 import {byRecentChange, orderedPair} from "/ordering.mjs";
 import {refreshSessions, showSessions} from "/sessions.js";
 import {hideProfile, showProfile} from "/profile.mjs";
@@ -26,6 +27,8 @@ let listRequest;
 let transcriptRequest;
 let railRequest;
 let railTimer;
+let lastRailLoad = 0;
+const railInterval = 15000;
 let filterTimer;
 let railSignature;
 let haveThreads = false;
@@ -179,6 +182,7 @@ async function loadRail(force = false) {
   try {
     const data = await getJSON("/sessions", request);
     if (request.signal.aborted) return;
+    lastRailLoad = Date.now();
     const signature = JSON.stringify(data.sessions);
     if (force || signature !== railSignature) {
       sessions = data.sessions;
@@ -247,7 +251,7 @@ async function loadThreads(append = false) {
     loadOlder.hidden = nextBefore == null;
     announce("#list-feedback", threads.size ? "" : activeFilters.size ? "No conversations match these filters." : "No conversations yet.");
     renderFilters();
-    if (!append && !pairRoute()) {
+    if (!append && !dashboardRoute(location.hash).pair) {
       const next = threads.has(selectedId) ? selectedId : data.threads[0]?.id;
       if (next !== selectedId) workspace.classList.remove("thread-open");
       selectThread(next);
@@ -413,7 +417,7 @@ dark.addEventListener("change", renderSettings);
 // A manual filter starts browsing the matching list. Explicit pair links
 // still work independently of the current list page and survive Refresh.
 function leavePairRoute() {
-  if (pairRoute()) history.replaceState(null, "", "#conversations");
+  if (dashboardRoute(location.hash).pair) history.replaceState(null, "", "#conversations");
 }
 
 filters.addEventListener("click", event => {
@@ -437,12 +441,14 @@ search.addEventListener("input", () => {
   filterTimer = setTimeout(() => loadThreads(), 150);
 });
 $("#refresh").addEventListener("click", () => {
-  if (profileRoute() !== null) { showProfile(profileRoute()); loadRail(true); }
+  const route = dashboardRoute(location.hash);
+  if (route.view === "missing") return;
+  if (route.view === "profile") { showProfile(route.key); loadRail(true); }
   else if (workspace.hidden) refreshSessions();
   else {
     loadThreads();
     loadRail();
-    const pair = pairRoute();
+    const pair = route.pair;
     if (pair) selectThread(pair[0], false, pair[1]);
   }
 });
@@ -453,53 +459,50 @@ back.addEventListener("click", () => {
   list.querySelector('[aria-pressed="true"]')?.focus();
 });
 
-function profileRoute() {
-  const prefix = "#/session/";
-  if (!location.hash.startsWith(prefix)) return null;
-  try { return decodeURIComponent(location.hash.slice(prefix.length)); }
-  catch { return ""; }
-}
-
-function pairRoute() {
-  const match = /^#\/conversation\/([0-9a-f-]+)(?:\/([0-9a-f-]+))?$/.exec(location.hash);
-  return match && match.slice(1);
-}
-
 function showPage(event) {
-  const profile = profileRoute();
-  const isSessions = location.hash === "#sessions";
-  workspace.hidden = isSessions || profile !== null;
+  const route = dashboardRoute(location.hash);
+  const isSessions = route.view === "sessions";
+  workspace.hidden = route.view !== "conversations";
+  const missing = $("#route-missing");
+  missing.hidden = route.view !== "missing";
+  if (!missing.hidden) {
+    missing.querySelector("h2").textContent = route.message;
+    missing.querySelector("h2").focus();
+  }
   search.closest(".search")?.toggleAttribute("hidden", workspace.hidden);
-  $("#dashboard-title").textContent = profile !== null ? "Session profile" : isSessions ? "Sessions" : "Conversations";
+  $("#dashboard-title").textContent = {conversations:"Conversations", sessions:"Sessions", profile:"Session profile", missing:"Not found"}[route.view];
   document.title = $("#dashboard-title").textContent + " · Rookery";
   for (const [link, current] of [["#sessions-link", isSessions], ["#conversations-link", !workspace.hidden]]) {
     if (current) $(link).setAttribute("aria-current", "page");
     else $(link).removeAttribute("aria-current");
   }
   showSessions(isSessions);
-  window.clearInterval(railTimer);
   if (workspace.hidden) {
+    window.clearInterval(railTimer);
+    railTimer = null;
     clearTimeout(filterTimer);
     listRequest?.abort();
     transcriptRequest?.abort();
   }
-  if (profile !== null) {
+  if (route.view === "profile") {
     const previous = history.state?.profileBack ?? (event?.oldURL ? new URL(event.oldURL).hash : "#sessions");
     history.replaceState({profileBack:previous}, "");
     const from = $("#profile-back");
     from.href = previous || "#conversations";
     from.textContent = previous === "#sessions" ? "← Back to Sessions" : previous.startsWith("#/session/") ? "← Back to profile" : "← Back to Conversations";
-    loadRail(true);
-    showProfile(profile, true);
+    if (!hasPortraitRoster()) loadRail();
+    showProfile(route.key, true);
     return;
   }
   hideProfile();
-  if (isSessions) { railRequest?.abort(); railRequest = null; }
+  if (workspace.hidden) { railRequest?.abort(); railRequest = null; }
   else {
-    loadRail(true);
-    railTimer = window.setInterval(() => { loadRail(); updateTimes(); }, 15000);
+    if (!railTimer) {
+      if (railSignature === undefined || Date.now() - lastRailLoad >= railInterval) loadRail();
+      railTimer = window.setInterval(() => { loadRail(); updateTimes(); }, railInterval);
+    }
     if (!haveThreads) loadThreads();
-    const pair = pairRoute();
+    const pair = route.pair;
     if (pair) selectThread(pair[0], true, pair[1]);
     else {
       workspace.classList.remove("thread-open");

@@ -211,6 +211,10 @@ class Hub:
                     CREATE INDEX IF NOT EXISTS messages_expiry ON messages(status,expires);
                     CREATE INDEX IF NOT EXISTS messages_status ON messages(status,updated);
                     CREATE INDEX IF NOT EXISTS messages_terminal ON messages(retained,terminal_at);
+                    CREATE INDEX IF NOT EXISTS messages_profile_sender
+                        ON messages(json_extract(data,'$.sender'),json_extract(data,'$.created'));
+                    CREATE INDEX IF NOT EXISTS messages_profile_recipient
+                        ON messages(json_extract(data,'$.recipient'),json_extract(data,'$.created'));
                     CREATE INDEX IF NOT EXISTS messages_created ON messages(json_extract(data, '$.created'));
                     CREATE INDEX IF NOT EXISTS messages_conversation ON messages(json_extract(data, '$.conversation'),seq);
                     CREATE TABLE IF NOT EXISTS requests(
