@@ -83,9 +83,10 @@ function identity(data) {
 }
 
 function stats(data) {
-  const card = section("Messages");
-  function countTable(rows) {
+  const card = section("Caws", "profile-stats");
+  function countTable(title, rows) {
     const table = el("table", undefined, "profile-stats");
+    table.append(el("caption", title));
     const header = table.createTHead().insertRow();
     for (const text of ["", "Sent", "Received"]) header.append(el("th", text));
     const body = table.createTBody();
@@ -102,7 +103,9 @@ function stats(data) {
   messages.push(["Open asks", data.open_asks.sent, data.open_asks.received]);
   const statuses = ["replied", "submitted", "expired", "failed", "uncertain", "acknowledged", "cancelled"];
   const outcomes = statuses.map(key => [key[0].toUpperCase() + key.slice(1), data.outcomes.sent[key], data.outcomes.received[key]]);
-  card.append(countTable(messages), el("h4", "Delivery outcomes"), countTable(outcomes));
+  const tables = el("div", undefined, "profile-counts");
+  tables.append(countTable("Message types", messages), countTable("Delivery outcomes", outcomes));
+  card.append(tables);
   if (Number.isFinite(data.response_time.median_seconds)) {
     card.append(el("p", "Median reply time: " + duration(data.response_time.median_seconds) +
       " across " + data.response_time.samples + " replies.", "profile-note"));
@@ -119,7 +122,7 @@ function svg(tag, attrs, text) {
 
 function activity(days) {
   const card = section("Daily activity", "profile-activity");
-  if (!days.length) { card.append(el("p", "No message activity recorded.")); return card; }
+  if (!days.length) { card.append(el("p", "No caws recorded.")); return card; }
   const legend = el("div", undefined, "activity-legend");
   legend.append(el("span", "Sent", "sent"), el("span", "Received", "received"));
   const chart = svg("svg", {viewBox:"0 0 640 114", role:"img", "aria-labelledby":"activity-title activity-description"});
@@ -157,23 +160,25 @@ function partners(rows) {
     link.href = conversationLink(row.conversation);
     const label = el("span");
     label.append(el("strong", nameOf(row.session)), el("small", providerOf(row.session) + " · " + row.session.host));
-    link.append(portrait(row.session, false), label, el("span", row.count + (row.count === 1 ? " message" : " messages")));
+    link.append(portrait(row.session, false), label, el("span", row.count + (row.count === 1 ? " caw" : " caws")));
     card.append(link);
   }
   return card;
 }
 
 function recent(rows) {
-  const card = section("Recent messages", "profile-recent");
-  if (!rows.length) card.append(el("p", "No messages recorded."));
+  const card = section("Recent caws", "profile-recent");
+  const list = el("div", undefined, "profile-recent-list");
+  if (!rows.length) list.append(el("p", "No caws recorded."));
   for (const row of rows) {
     const link = el("a", undefined, "profile-recent-link");
     link.href = conversationLink(row.conversation, row.id);
     const recipient = (row.direction === "sent" ? "To " : "From ") + nameOf(row.partner);
     link.append(el("strong", recipient), el("small", [row.kind, row.status, time(row.created)].join(" · ")),
       el("span", row.body ?? "Body expired", "profile-preview"));
-    card.append(link);
+    list.append(link);
   }
+  card.append(list);
   return card;
 }
 
@@ -197,14 +202,15 @@ export async function showProfile(key, focus = false) {
     const signal = AbortSignal.any([current.signal, AbortSignal.timeout(15000)]);
     const response = await fetch("/api/sessions/" + encodeURIComponent(key), {signal, cache:"no-store"});
     if (current.signal.aborted) return;
-    if (response.status === 404) { feedback.textContent = "Session not found."; return; }
+    if (response.status === 404) { feedback.textContent = "Session not found."; return "missing"; }
     if (!response.ok) throw new Error();
     const data = await response.json();
     if (current.signal.aborted) return;
-    content.replaceChildren(identity(data), stats(data), activity(data.activity), partners(data.partners), recent(data.recent));
+    content.replaceChildren(identity(data), stats(data), activity(data.activity), recent(data.recent), partners(data.partners));
     feedback.textContent = "";
     updatePortraits();
     if (focus) document.querySelector("#profile-title").focus({preventScroll:true});
+    return "loaded";
   } catch {
     if (!current.signal.aborted) feedback.textContent = "Could not load this profile. Use Refresh to try again.";
   }

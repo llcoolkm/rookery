@@ -3,17 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Conversations · Rookery</title>
+  <title>Caws · Rookery</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" type="module"></script>
 </head>
 <body>
   <header class="topbar">
     <div class="brand"><img id="logo" width="32" height="32" alt="">Rookery</div>
-    <h1 id="dashboard-title" class="visually-hidden">Conversations</h1>
+    <h1 id="dashboard-title" class="visually-hidden">Caws</h1>
     <nav class="tabs" aria-label="Rookery hub">
-      <a href="#conversations" id="conversations-link" aria-current="page">Conversations</a>
-      <a href="#sessions" id="sessions-link">Sessions</a>
+      <a href="#conversations" id="conversations-link" aria-label="Caws (conversations)" aria-current="page">Caws</a>
+      <a href="#sessions" id="sessions-link" aria-label="Flock (sessions)">Flock</a>
+      <a href="#rook" id="rook-link" aria-label="Rook (session profile)">Rook</a>
     </nav>
     <label class="search">
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -46,13 +47,13 @@
   </header>
 
   <main class="workspace" aria-labelledby="dashboard-title">
-    <aside class="panel rail" aria-labelledby="rail-title">
-      <h2 id="rail-title">Online</h2>
+    <aside class="panel rail" aria-label="Online sessions">
+      <h2 id="rail-title">In the rookery</h2>
       <div id="rail"></div>
     </aside>
     <section class="panel list" aria-labelledby="threads-title">
       <header>
-        <h2 id="threads-title">Session pairs</h2>
+        <h2 id="threads-title">Rook pairs</h2>
         <div id="filters" class="chips" role="group" aria-label="Filter conversations"></div>
       </header>
       <div class="thread-scroll">
@@ -71,7 +72,7 @@
         </div>
       </header>
       <div id="transcript-scroll" class="transcript-scroll">
-        <p id="transcript-feedback" class="feedback" role="status">Select a conversation to read its messages.</p>
+        <p id="transcript-feedback" class="feedback" role="status">Select a pair to hear their caws.</p>
         <ol id="messages" class="messages"></ol>
       </div>
     </section>
@@ -79,18 +80,22 @@
 
   <main id="route-missing" class="session-view" hidden>
     <h2 tabindex="-1">Page not found.</h2>
-    <a href="#conversations">Back to Conversations</a>
+    <a href="#conversations">Back to Caws</a>
   </main>
 
   <main id="profile-view" aria-label="Session profile" hidden>
-    <a id="profile-back" href="#sessions">← Back to Sessions</a>
+    <a id="profile-back" href="#sessions">← Back to the flock</a>
     <p id="profile-feedback" class="feedback" role="status"></p>
+    <div id="rook-empty" hidden>
+      <h2 tabindex="-1">No rook to show yet</h2>
+      <a href="#sessions" aria-label="Browse the flock (sessions)">Browse the flock</a>
+    </div>
     <div id="profile-content"></div>
   </main>
 
   <main class="session-view" id="session-view" aria-labelledby="session-title" hidden>
     <div class="session-header">
-      <h2 id="session-title">Agent sessions</h2>
+      <h2 id="session-title">The flock</h2>
       <label class="offline-toggle"><input type="checkbox" id="show-offline"> Show offline sessions</label>
     </div>
     <ul id="node-counts" class="node-counts" aria-label="Sessions per node"></ul>

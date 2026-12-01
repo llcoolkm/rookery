@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.6
+
+- The dashboard tabs are Caws, Flock and Rook. Rook returns to the last
+  profile viewed in the browser or opens the most recently active online session.
+- The profile keeps daily activity beneath identity and statistics. Recent
+  messages scroll inside the adjacent card on desktop.
+
 ## 0.4.5
 
 - Session profiles show separate sent and received delivery outcomes. Reply

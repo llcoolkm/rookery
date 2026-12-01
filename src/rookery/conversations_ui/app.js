@@ -1,4 +1,4 @@
-import {dashboardRoute} from "/routing.mjs";
+import {dashboardRoute, lastViewedProfile, openRook} from "/routing.mjs";
 import {hasPortraitRoster, nameOf, portrait, providerOf, providers, sessionPerson, setPortraitTheme, themeBase, updatePortraits} from "/portraits.mjs";
 import {byRecentChange, orderedPair} from "/ordering.mjs";
 import {refreshSessions, showSessions} from "/sessions.js";
@@ -48,6 +48,8 @@ function saveSetting(key, value) {
   try { localStorage.setItem(key, value); } catch { /* Storage is optional. */ }
 }
 
+const lastProfile = lastViewedProfile(() => window.localStorage);
+let rookRequest;
 const themes = window.ROOKERY_THEMES;
 let theme = readSetting("rookery.avatarTheme");
 if (!Object.hasOwn(themes, theme)) theme = "corvids-vibrant";
@@ -249,7 +251,7 @@ async function loadThreads(append = false) {
     haveThreads = true;
     nextBefore = data.next_before;
     loadOlder.hidden = nextBefore == null;
-    announce("#list-feedback", threads.size ? "" : activeFilters.size ? "No conversations match these filters." : "No conversations yet.");
+    announce("#list-feedback", threads.size ? "" : activeFilters.size ? "No pairs match these filters." : "No caws recorded.");
     renderFilters();
     if (!append && !dashboardRoute(location.hash).pair) {
       const next = threads.has(selectedId) ? selectedId : data.threads[0]?.id;
@@ -318,7 +320,7 @@ async function selectThread(id, open = false, messageId) {
     pair.replaceChildren(portrait(first), portrait(second));
     title.textContent = nameOf(first) + " ⇄ " + nameOf(second);
     meta.textContent = providerOf(first) + " · " + first.host + " ⇄ " + providerOf(second) + " · " + second.host +
-      " · " + thread.count + (thread.count === 1 ? " message" : " messages");
+      " · " + thread.count + (thread.count === 1 ? " caw" : " caws");
     meta.hidden = false;
     return first.id;
   }
@@ -331,7 +333,7 @@ async function selectThread(id, open = false, messageId) {
   }
   if (!id) {
     transcript.replaceChildren();
-    announce("#transcript-feedback", "Select a conversation to read its messages.");
+    announce("#transcript-feedback", "Select a pair to hear their caws.");
     return;
   }
   if (open && getComputedStyle(back).display !== "none") title.focus({preventScroll: true});
@@ -349,7 +351,7 @@ async function selectThread(id, open = false, messageId) {
       items.get(messageId).scrollIntoView({block:"center"});
       items.get(messageId).focus({preventScroll:true});
     }
-    announce("#transcript-feedback", data.messages.length ? "" : "There are no messages in this conversation.");
+    announce("#transcript-feedback", data.messages.length ? "" : "No caws recorded.");
   } catch {
     if (!request.signal.aborted) announce("#transcript-feedback", "Could not load this transcript. Use Refresh to try again.", true);
   }
@@ -443,7 +445,10 @@ search.addEventListener("input", () => {
 $("#refresh").addEventListener("click", () => {
   const route = dashboardRoute(location.hash);
   if (route.view === "missing") return;
-  if (route.view === "profile") { showProfile(route.key); loadRail(true); }
+  if (route.view === "profile" || route.view === "rook") {
+    openProfileTab(route);
+    if (route.view === "profile") loadRail(true);
+  }
   else if (workspace.hidden) refreshSessions();
   else {
     loadThreads();
@@ -459,7 +464,64 @@ back.addEventListener("click", () => {
   list.querySelector('[aria-pressed="true"]')?.focus();
 });
 
+$("#rook-link").addEventListener("click", event => {
+  const route = dashboardRoute(location.hash);
+  if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && route.view === "profile" &&
+      route.key === lastProfile.get()) event.preventDefault();
+});
+
+async function openProfileTab(route, focus = false) {
+  rookRequest?.abort();
+  const request = new AbortController();
+  rookRequest = request;
+  const hash = location.hash;
+  const current = () => !request.signal.aborted && location.hash === hash;
+  $("#rook-empty").hidden = true;
+
+  async function visit(key) {
+    if (!current()) return;
+    const status = await showProfile(key, focus);
+    if (!current()) return;
+    if (status === "loaded") {
+      lastProfile.set(key);
+    } else if (status === "missing" && lastProfile.get() === key) {
+      lastProfile.set(null);
+    }
+    return status;
+  }
+
+  if (route.view === "profile") {
+    if (!hasPortraitRoster()) loadRail();
+    await visit(route.key);
+    return;
+  }
+  hideProfile();
+  $("#profile-view").hidden = false;
+  $("#profile-content").replaceChildren();
+  announce("#profile-feedback", "Loading profile…");
+  try {
+    const saved = lastProfile.get();
+    const result = await openRook(saved, async () => {
+      const data = await getJSON("/sessions", request);
+      if (current()) updatePortraits(data.sessions);
+      return data.sessions;
+    }, visit);
+    if (!current()) return;
+    if (result.status === "loaded") {
+      history.replaceState(history.state, "", "#/session/" + encodeURIComponent(result.key));
+      if (!hasPortraitRoster()) loadRail();
+    } else if (result.status === "empty") {
+      announce("#profile-feedback");
+      $("#rook-empty").hidden = false;
+      if (focus) $("#rook-empty h2").focus();
+    }
+  } catch {
+    if (current()) announce("#profile-feedback", "Could not load sessions. Use Refresh to try again.", true);
+  }
+}
+
 function showPage(event) {
+  rookRequest?.abort();
   const route = dashboardRoute(location.hash);
   const isSessions = route.view === "sessions";
   workspace.hidden = route.view !== "conversations";
@@ -470,9 +532,10 @@ function showPage(event) {
     missing.querySelector("h2").focus();
   }
   search.closest(".search")?.toggleAttribute("hidden", workspace.hidden);
-  $("#dashboard-title").textContent = {conversations:"Conversations", sessions:"Sessions", profile:"Session profile", missing:"Not found"}[route.view];
+  const isProfile = route.view === "profile" || route.view === "rook";
+  $("#dashboard-title").textContent = {conversations:"Caws", sessions:"Flock", profile:"Rook", rook:"Rook", missing:"Not found"}[route.view];
   document.title = $("#dashboard-title").textContent + " · Rookery";
-  for (const [link, current] of [["#sessions-link", isSessions], ["#conversations-link", !workspace.hidden]]) {
+  for (const [link, current] of [["#sessions-link", isSessions], ["#conversations-link", !workspace.hidden], ["#rook-link", isProfile]]) {
     if (current) $(link).setAttribute("aria-current", "page");
     else $(link).removeAttribute("aria-current");
   }
@@ -484,14 +547,14 @@ function showPage(event) {
     listRequest?.abort();
     transcriptRequest?.abort();
   }
-  if (route.view === "profile") {
+  if (isProfile) {
     const previous = history.state?.profileBack ?? (event?.oldURL ? new URL(event.oldURL).hash : "#sessions");
     history.replaceState({profileBack:previous}, "");
     const from = $("#profile-back");
     from.href = previous || "#conversations";
-    from.textContent = previous === "#sessions" ? "← Back to Sessions" : previous.startsWith("#/session/") ? "← Back to profile" : "← Back to Conversations";
-    if (!hasPortraitRoster()) loadRail();
-    showProfile(route.key, true);
+    const backView = dashboardRoute(previous).view;
+    from.textContent = backView === "sessions" ? "← Back to the flock" : backView === "profile" ? "← Back to rook" : "← Back to Caws";
+    openProfileTab(route, true);
     return;
   }
   hideProfile();

@@ -54,8 +54,13 @@ test("profile renders offline facts and directional outcomes; unknown keys show 
     return {ok:true, json:async () => data};
   };
   function all(node) { return [node, ...node.children.flatMap(all)]; }
-  await showProfile(key);
+  assert.equal(await showProfile(key), "loaded");
+  assert.deepEqual(dom["#profile-content"].children.map(n => n.id || n.className),
+    ["profile-card profile-identity", "profile-stats", "profile-activity", "profile-recent", "profile-partners"]);
   const elements = all(dom["#profile-content"]);
+  assert.deepEqual(elements.filter(n => n.tag === "h3").map(n => n.textContent),
+    ["Caws", "Daily activity", "Recent caws", "Frequent partners"]);
+  assert.ok(elements.some(n => n.className === "profile-recent-list" && n.children[0].textContent === "No caws recorded."));
   const facts = elements.filter(n => n.tag === "dt").map(n => n.textContent);
   assert.ok(facts.includes("Last seen") && facts.includes("First message"));
   assert.ok(!facts.includes("Status since"));
@@ -66,7 +71,7 @@ test("profile renders offline facts and directional outcomes; unknown keys show 
   await showProfile(key);
   assert.ok(all(dom["#profile-content"]).some(n => n.tag === "dt" && n.textContent === "Status since"));
   global.fetch = async () => ({status:404});
-  await showProfile(key);
+  assert.equal(await showProfile(key), "missing");
   assert.equal(dom["#profile-feedback"].textContent, "Session not found.");
   assert.deepEqual(dom["#profile-content"].children, []);
 });

@@ -123,9 +123,9 @@ function renderFeedback() {
   } else if (signature === null) {
     announce("Loading sessions…");
   } else if (!sessions.length) {
-    announce("No sessions have been published.");
+    announce("No rooks in the flock yet.");
   } else {
-    announce(table.hidden ? "No online sessions. Select Show offline sessions to see the last published sessions." : "");
+    announce(table.hidden ? "No rooks are online. Select Show offline sessions to see past sessions." : "");
   }
 }
 
