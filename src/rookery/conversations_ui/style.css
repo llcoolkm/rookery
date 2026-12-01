@@ -332,13 +332,14 @@ button.quote:hover { color: var(--text); }
   cursor: pointer;
 }
 .offline-toggle input { accent-color: var(--accent); margin: 0; }
+.nests-title { margin: .8rem 0 .4rem; font-size: 1rem; }
 .node-counts {
   display: flex;
   flex-wrap: wrap;
   gap: .5rem;
   list-style: none;
   padding: 0;
-  margin: .7rem 0 1rem;
+  margin: 0 0 1rem;
 }
 .node-counts:empty { display: none; }
 .node-counts li {
