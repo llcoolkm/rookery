@@ -243,8 +243,8 @@ body:has(.workspace[hidden]) #refresh { margin-inline-start: auto; }
 .thread {
   width: 100%;
   display: grid;
-  grid-template-columns: 58px minmax(0, 1fr) auto;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
   align-items: center;
   padding: 10px;
   border: 0;
@@ -257,13 +257,25 @@ body:has(.workspace[hidden]) #refresh { margin-inline-start: auto; }
 .thread:hover { background: var(--line); }
 .thread[aria-pressed="true"] { background: var(--solid); box-shadow: var(--shadow), var(--lift); }
 .thread-choice:focus-visible { outline-offset: -2px; border-radius: 6px; }
-.pair { position: relative; flex: none; width: 58px; height: 46px; }
-.pair:empty { display: none; }
-.pair .av { position: absolute; --s: 34px; left: 0; top: 0; }
-.pair .av:last-child:not(:only-child) { inset: auto 0 0 auto; }
-.t-names, .t-snip { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.t-names { font-size: 14px; font-weight: 620; }
-.thread.unread .t-names { font-weight: 750; }
+.profile-link { display: inline-flex; align-items: center; gap: .55rem; min-width: 0; max-width: 100%; color: inherit; text-decoration: none; border-radius: 4px; }
+.profile-caption { min-width: 0; }
+.profile-name { overflow-wrap: anywhere; }
+a.profile-link .profile-name, .online-peer .online-name {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, currentColor 35%, transparent);
+  text-underline-offset: .18em;
+}
+a.profile-link:is(:hover, :focus-visible) .profile-name, .online-peer:is(:hover, :focus-visible) .online-name {
+  color: var(--accent); text-decoration-color: currentColor;
+}
+.pair-names { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.pair-arrow { color: var(--muted); font-weight: normal; }
+.thread .pair-names { flex-wrap: nowrap; font-size: 14px; font-weight: 620; }
+.thread .profile-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread .av { --s: 26px; }
+.chat-info .av { --s: 32px; }
+.thread.unread .profile-name { font-weight: 750; }
+.t-snip { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .t-snip { font-size: 13px; color: var(--muted); margin-top: 2px; }
 .t-side { display: grid; justify-items: end; gap: 5px; font-size: 12px; color: var(--muted); }
 .count { min-width: 20px; padding: 1px 6px; border-radius: 99px; background: var(--accent); color: #fff; font: 700 11px system-ui, sans-serif; text-align: center; }
@@ -287,7 +299,8 @@ body:has(.workspace[hidden]) #refresh { margin-inline-start: auto; }
 .day { align-self: center; font-size: 12px; font-weight: 650; color: var(--muted); padding: 4px 12px; border-radius: 99px; background: var(--line); }
 .msg { display: flex; gap: 10px; align-items: flex-end; max-width: 78%; align-self: flex-start; overflow-wrap: anywhere; scroll-margin-block: 16px; }
 .msg.me { align-self: flex-end; flex-direction: row-reverse; }
-.msg .av { --s: 46px; }
+.msg .av { --s: 24px; }
+.who .profile-link { color: var(--text); font-weight: 650; }
 .bubble {
   min-width: 0;
   padding: 10px 14px 8px;
@@ -342,17 +355,7 @@ button.quote:hover { color: var(--text); }
   margin: 0 0 1rem;
 }
 .node-counts:empty { display: none; }
-.node-counts li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .25rem .5rem;
-  padding: .45rem .65rem;
-  border: 1px solid var(--line);
-  border-radius: .25rem;
-  background: var(--surface);
-  font-size: .875rem;
-  overflow-wrap: anywhere;
-}
+.node-counts .chip { gap: .5rem; }
 .node-counts span { color: var(--muted); }
 .session-feedback { padding-inline: 0; }
 .session-table-scroll {
@@ -379,8 +382,7 @@ button.quote:hover { color: var(--text); }
 .session-table thead { background: #eaf0ed; }
 .session-table thead th { white-space: nowrap; font-weight: 680; }
 .session-table tbody th { font-weight: 650; min-width: 9rem; }
-.session-name { display: inline-flex; align-items: center; gap: .65rem; }
-.session-name .av { --s: 32px; }
+.session-name-cell .av { --s: 32px; }
 .session-table tr[data-status="offline"] .av { opacity: .58; }
 .session-table tbody tr:last-child > * { border-bottom: 0; }
 .session-table tr[data-status="waiting"] { background: #fff5df; }
@@ -422,7 +424,7 @@ button.quote:hover { color: var(--text); }
   .workspace.thread-open .chat { display: flex; }
   .back { display: inline-block; flex: none; }
   .chat > header { padding: 10px 12px; }
-  .msg .av { --s: 32px; }
+  .msg .av { --s: 22px; }
   .bubble { padding: 8px 10px; }
   .msgs, .messages { padding: 12px; gap: 12px; }
 }
@@ -433,8 +435,6 @@ button.quote:hover { color: var(--text); }
   .icon-button { width: 32px; height: 32px; }
 }
 
-/* Avatars and the conversation selector have separate keyboard targets. */
-.thread { grid-template-columns: 58px minmax(0, 1fr); }
 .thread-choice {
   align-self: stretch; display: grid; grid-template-columns: minmax(0, 1fr) auto;
   align-items: center; gap: 10px; text-align: start; color: inherit;
@@ -483,10 +483,12 @@ a.av:focus-visible { z-index: 1; }
 .profile-stats td, .profile-stats th { padding: .3em .2em; text-align: end; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .profile-stats th:first-child { text-align: start; font-weight: 500; }
 .profile-partner, .profile-recent-link { color: var(--text); text-decoration: none; padding: 9px 0; border-top: 1px solid var(--line); }
-.profile-partner:hover strong, .profile-recent-link:hover strong { text-decoration: underline; }
-.profile-partner { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 10px; }
+.profile-recent-link:hover strong { text-decoration: underline; }
+.profile-partner { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.partner-conversation { flex: none; color: var(--accent); text-underline-offset: .18em; }
 .profile-partner .av { --s: 32px; }
-.profile-partner small, .profile-partner strong { display: block; overflow-wrap: anywhere; }
+.profile-partner small { display: block; overflow-wrap: anywhere; }
+.profile-partner .profile-name { font-weight: 650; }
 .profile-recent-link { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; min-height: 4.75rem; padding: 12px 0; gap: 5px 10px; }
 .profile-recent-link strong { overflow-wrap: anywhere; }
 .profile-recent-link small { text-align: end; }

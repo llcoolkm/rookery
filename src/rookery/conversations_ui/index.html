@@ -13,8 +13,7 @@
     <h1 id="dashboard-title" class="visually-hidden">Caws</h1>
     <nav class="tabs" aria-label="Rookery hub">
       <a href="#conversations" id="conversations-link" aria-label="Caws (conversations)" aria-current="page">Caws</a>
-      <a href="#sessions" id="sessions-link" aria-label="Flock (sessions)">Flock</a>
-      <a href="#rook" id="rook-link" aria-label="Rook (session profile)">Rook</a>
+      <a href="#sessions" id="sessions-link" aria-label="Rooks (sessions)">Rooks</a>
     </nav>
     <label class="search">
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -65,7 +64,6 @@
     <section class="panel chat" aria-labelledby="transcript-title">
       <header>
         <button type="button" id="back" class="button back" aria-label="Back to conversations" title="Back to conversations">←</button>
-        <div id="chat-pair" class="pair"></div>
         <div class="chat-info">
           <h2 id="transcript-title" tabindex="-1">Transcript</h2>
           <p id="participants" class="meta" hidden></p>
@@ -84,23 +82,20 @@
   </main>
 
   <main id="profile-view" aria-label="Session profile" hidden>
-    <a id="profile-back" href="#sessions">← Back to the flock</a>
+    <a id="profile-back" href="#sessions">← Back to rooks</a>
     <p id="profile-feedback" class="feedback" role="status"></p>
-    <div id="rook-empty" hidden>
-      <h2 tabindex="-1">No rook to show yet</h2>
-      <a href="#sessions" aria-label="Browse the flock (sessions)">Browse the flock</a>
-    </div>
     <div id="profile-content"></div>
   </main>
 
   <main class="session-view" id="session-view" aria-labelledby="session-title" hidden>
     <div class="session-header">
-      <h2 id="session-title">The flock</h2>
+      <h2 id="session-title">Rooks</h2>
       <label class="offline-toggle"><input type="checkbox" id="show-offline"> Show offline sessions</label>
     </div>
     <h3 class="nests-title">Nests</h3>
-    <ul id="node-counts" class="node-counts" aria-label="Sessions per node"></ul>
+    <ul id="node-counts" class="node-counts" aria-label="Filter sessions by node"></ul>
     <p id="session-feedback" class="feedback session-feedback" role="status">Loading sessions…</p>
+    <button type="button" class="button" id="clear-nests" hidden>Clear nest filters</button>
     <div id="session-table-scroll" class="session-table-scroll" role="region" aria-label="Session details" tabindex="0" hidden>
       <table class="session-table" aria-labelledby="session-title">
         <thead>

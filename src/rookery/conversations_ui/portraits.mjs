@@ -19,13 +19,39 @@ export function setPortraitTheme(selected) {
   updatePortraits();
 }
 
-export function portrait(person, link = true) {
-  const hasProfile = link && person.id && !person.system && person.id !== "hub";
-  const tile = document.createElement(hasProfile ? "a" : "span");
+function profileTarget(person) {
+  const hasProfile = person.id && !person.system && person.id !== "hub";
+  const target = document.createElement(hasProfile ? "a" : "span");
   if (hasProfile) {
-    tile.href = "#/session/" + encodeURIComponent(person.id);
-    tile.setAttribute("aria-label", "View profile for " + description(person));
+    target.href = "#/session/" + encodeURIComponent(person.id);
+    target.setAttribute("aria-label", "View profile for " + description(person));
   }
+  return target;
+}
+
+// A paired portrait and name share one keyboard target, even on rows with a
+// separate conversation action.
+export function namedPortrait(person, detail = "") {
+  const link = profileTarget(person);
+  link.className = "profile-link";
+  link.title = description(person);
+  const caption = document.createElement("span");
+  caption.className = "profile-caption";
+  const name = document.createElement("span");
+  name.className = "profile-name";
+  name.textContent = nameOf(person);
+  caption.append(name);
+  if (detail) {
+    const secondary = document.createElement("small");
+    secondary.textContent = detail;
+    caption.append(secondary);
+  }
+  link.append(portrait(person, false), caption);
+  return link;
+}
+
+export function portrait(person, link = true) {
+  const tile = link ? profileTarget(person) : document.createElement("span");
   tile.className = "av";
   tile.dataset.id = person.id || "";
   if (person.system || person.id === "hub") tile.dataset.system = "true";

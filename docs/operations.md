@@ -974,20 +974,21 @@ around an avatar is green for idle, blue for busy, amber for waiting and grey
 for unknown. The avatar’s tooltip and accessible name include its status. Scroll the strip
 horizontally to see more sessions.
 
-Select a session avatar to open its profile. The **Rook** tab returns to the
-last profile viewed in this browser. On a first visit it selects the online
-session with the most recent status change. If none are available, follow
-the link to **Flock**. The profile separates sent and received
+Select a session name or avatar to open its profile. The **Rooks** tab is marked current
+while a profile is open. The profile separates sent and received
 message and delivery counts and shows daily activity, frequent partners and
 recent messages. Median reply time starts at the earlier recorded host receipt
 or inbox read. If presence history is unavailable, the latest message supplies
 the last-seen timestamp.
-Partner and activity links open the corresponding conversation. The first
+In a partner row, the name opens the profile and the message count opens
+the conversation. Recent activity links open the corresponding message. The first
 message provides the earliest recorded activity when a creation time is
 unavailable.
 
-The **Flock** tab refreshes every five seconds and shows live sessions on
-every node, including published sessions awaiting enrollment. Use **Show offline**
+The **Rooks** tab refreshes every five seconds. It shows per-node counts
+under **Nests** and lists live sessions, including those awaiting enrollment.
+Select one or more nests to filter the table by node. Each chip keeps its
+total count as the table is filtered. Use **Show offline**
 to include past session records. Offline rows appear dimmed. Each session
 uses the same avatar and provider badge here and in Caws.
 Both this table and the online rail show

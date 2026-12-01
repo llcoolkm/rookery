@@ -27,3 +27,29 @@ test("pair heading and chat alignment stay fixed across direction or name change
   two.name = "Renamed";
   assert.deepEqual(orderedPair({sender: two, recipient: one}), [one, two]);
 });
+
+test("nest filters combine with offline visibility and survive a new roster snapshot", async () => {
+  const {nestView} = await ordering;
+  const selected = new Set(["a", "b"]);
+  const roster = [
+    {node:"a", id:"1", online:true, status_since:1},
+    {node:"a", id:"2", online:false, status_since:2},
+    {node:"b", id:"3", online:true, status_since:3},
+    {node:"c", id:"4", online:true, status_since:4},
+  ];
+  const online = nestView(roster, selected, false);
+  assert.deepEqual(online.visible.map(s => s.id), ["3", "1"]);
+  assert.deepEqual(online.totals.get("a"), {online:1,total:2});
+  assert.deepEqual(online.totals.get("c"), {online:1,total:1});
+  const all = nestView(roster, selected, true);
+  assert.deepEqual(all.visible.map(s => s.id), ["3", "2", "1"]);
+  assert.deepEqual(all.totals, online.totals);
+
+  const refreshed = [roster[1], roster[3]];
+  assert.deepEqual(nestView(refreshed, selected, false).visible, []);
+  assert.deepEqual(nestView(refreshed, selected, true).visible, [roster[1]]);
+  assert.deepEqual(nestView(refreshed, selected, false).totals.get("b"), {online:0,total:0});
+  assert.deepEqual([...selected], ["a","b"]);
+  selected.clear();
+  assert.deepEqual(nestView(refreshed, selected, false).visible, [roster[3]]);
+});

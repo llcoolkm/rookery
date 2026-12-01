@@ -1,4 +1,4 @@
-import {nameOf, portrait, providerOf, updatePortraits} from "./portraits.mjs";
+import {namedPortrait, nameOf, portrait, providerOf, updatePortraits} from "./portraits.mjs";
 
 const date = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "short"});
 const svgNS = "http://www.w3.org/2000/svg";
@@ -156,12 +156,14 @@ function partners(rows) {
   const card = section("Frequent partners", "profile-partners");
   if (!rows.length) card.append(el("p", "No partners recorded."));
   for (const row of rows) {
-    const link = el("a", undefined, "profile-partner");
-    link.href = conversationLink(row.conversation);
-    const label = el("span");
-    label.append(el("strong", nameOf(row.session)), el("small", providerOf(row.session) + " · " + row.session.host));
-    link.append(portrait(row.session, false), label, el("span", row.count + (row.count === 1 ? " caw" : " caws")));
-    card.append(link);
+    const item = el("div", undefined, "profile-partner");
+    const partner = namedPortrait(row.session, providerOf(row.session) + " · " + row.session.host);
+    const count = el("a", row.count + (row.count === 1 ? " caw" : " caws") + " →", "partner-conversation");
+    count.href = conversationLink(row.conversation);
+    count.setAttribute("aria-label", "Open conversation with " + nameOf(row.session) + ", " + row.count +
+      (row.count === 1 ? " message" : " messages"));
+    item.append(partner, count);
+    card.append(item);
   }
   return card;
 }
@@ -202,7 +204,7 @@ export async function showProfile(key, focus = false) {
     const signal = AbortSignal.any([current.signal, AbortSignal.timeout(15000)]);
     const response = await fetch("/api/sessions/" + encodeURIComponent(key), {signal, cache:"no-store"});
     if (current.signal.aborted) return;
-    if (response.status === 404) { feedback.textContent = "Session not found."; return "missing"; }
+    if (response.status === 404) { feedback.textContent = "Session not found."; return; }
     if (!response.ok) throw new Error();
     const data = await response.json();
     if (current.signal.aborted) return;
@@ -210,7 +212,6 @@ export async function showProfile(key, focus = false) {
     feedback.textContent = "";
     updatePortraits();
     if (focus) document.querySelector("#profile-title").focus({preventScroll:true});
-    return "loaded";
   } catch {
     if (!current.signal.aborted) feedback.textContent = "Could not load this profile. Use Refresh to try again.";
   }
