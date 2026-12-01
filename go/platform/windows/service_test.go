@@ -197,13 +197,16 @@ func TestScheduledTaskRequestsGracefulStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	table := new([32]uintptr)
-	table[20] = syscall.NewCallback(func(_, out uintptr) uintptr { *(*uintptr)(unsafe.Pointer(out)) = value; return 0 })
-	table[9] = syscall.NewCallback(func(_, out uintptr) uintptr {
+	table[20] = syscall.NewCallback(func(_ *comObject, out *uintptr) uintptr {
+		*out = value
+		return 0
+	})
+	table[9] = syscall.NewCallback(func(_ *comObject, out *uint32) uintptr {
 		state := uint32(4)
 		if daemonCtx.Err() != nil {
 			state = 3
 		}
-		*(*uint32)(unsafe.Pointer(out)) = state
+		*out = state
 		return 0
 	})
 	if !s.requestTaskStop(t.Context(), &comObject{table}) || daemonCtx.Err() == nil {
