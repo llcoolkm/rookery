@@ -649,9 +649,11 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
         self.hub.call('remote', 'publish', {'sessions': [{'provider': 'codex', 'id': sid, 'status': 'idle'}]})
         self.hub.call('remote', 'enroll', {'target': remote})
         self.hub.call('empty', 'publish', {'sessions': [], 'helper_version': '1.2.3', 'platform': 'linux'})
+        self.assertEqual((await get('/sessions', auth))[1]['latest_caw'], 0)
         for sender, recipient in ((actor, peer), (actor, remote), (remote, actor)):
             self.hub.call(sender.partition('/')[0], 'send',
                           {'actor': sender, 'to': recipient, 'id': str(uuid.uuid4()), 'body': 'private content'})
+        self.assertEqual((await get('/sessions', auth))[1]['latest_caw'], 3)
         status, overview = await get('/api/nests', auth)
         self.assertEqual(status, 200)
         nodes = {row['node']: row for row in overview['nodes']}

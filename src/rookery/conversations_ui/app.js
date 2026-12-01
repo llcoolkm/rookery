@@ -1,3 +1,4 @@
+import {initializeFlight, observeCaws} from "/flight.mjs";
 import {dashboardRoute} from "/routing.mjs";
 import {hasPortraitRoster, namedPortrait, nameOf, portrait, providerOf, providers, sessionPerson, setPortraitTheme, themeBase, updatePortraits} from "/portraits.mjs";
 import {byRecentChange, orderedPair} from "/ordering.mjs";
@@ -183,6 +184,7 @@ async function loadRail(force = false) {
   try {
     const data = await getJSON("/sessions", request);
     if (request.signal.aborted) return;
+    observeCaws(data.latest_caw);
     lastRailLoad = Date.now();
     const signature = JSON.stringify(data.sessions);
     if (force || signature !== railSignature) {
@@ -530,3 +532,4 @@ window.addEventListener("hashchange", showPage);
 renderFilters();
 renderSettings();
 showPage();
+initializeFlight($("#flying-rooks"));
