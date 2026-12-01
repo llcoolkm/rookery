@@ -2,8 +2,12 @@
 
 ## 0.4.10
 
-- Caws now keeps the online rook count and profile links in a slim bottom bar.
-  On phones the bar shows avatars and leaves room for the bottom safe area.
+- Caws, Rooks and Nests share a page frame and bottom online bar. The bar
+  shows avatar links on phones and reserves space for the bottom safe area.
+- Nest icons show helper status. Table headings sort in either direction and
+  remember the selection. Pair tiles open conversations and names open profiles.
+- Select a Corvids profile portrait to play or stop its species call. The
+  Rookery logo sends a flock across the viewport, and a full reload replays it.
 
 ## 0.4.9
 

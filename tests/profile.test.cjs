@@ -127,7 +127,7 @@ test("profile renders offline facts and directional outcomes; unknown keys show 
   t.after(() => { delete global.Audio; });
   const image = rendered().find(n => n.className === "av").querySelector(".a");
   const call = () => rendered().find(n => n.className === "species-call");
-  const button = () => call().children[0];
+  const button = () => rendered().find(n => n.className === "call-button");
   const click = () => button().events.click();
   updatePortraits(); // Direct profile before the initial online roster.
   assert.ok(call().hidden);
@@ -140,12 +140,14 @@ test("profile renders offline facts and directional outcomes; unknown keys show 
   const species = image.src.split("/").pop().split(".")[0];
   assert.notEqual(species, global.ROOKERY_THEMES["corvids-vibrant"].variants[hash]);
   assert.equal(button()["aria-label"], "Play " + species + " call");
-  assert.equal(call().children[1].href, callCredits[species].url);
-  assert.equal(call().children[1].textContent, "Call: " + callCredits[species].recordist + " · " + callCredits[species].license);
+  assert.equal(call().children[0].href, callCredits[species].url);
+  assert.equal(call().children[0].textContent, "Call: " + callCredits[species].recordist + " · " + callCredits[species].license);
+  assert.equal(button().children[0].className, "av");
   assert.equal(audio.length, 0);
   click();
   assert.equal(audio[0].url, "/calls/" + species + ".ogg");
   assert.ok(audio[0].played);
+  assert.equal(button().dataset.playing, "true");
   assert.equal(button()["aria-label"], "Stop " + species + " call");
   click();
   assert.ok(audio[0].paused);
@@ -156,6 +158,7 @@ test("profile renders offline facts and directional outcomes; unknown keys show 
   for (const theme of ["robots","fruit","emblems","humans-tile"]) {
     setPortraitTheme(theme);
     assert.ok(call().hidden);
+    assert.equal(button(), undefined);
   }
   setPortraitTheme("corvids-vibrant");
   click();
