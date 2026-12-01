@@ -1,9 +1,11 @@
-import {portrait, sessionPerson, updatePortraits} from "/portraits.mjs";
-import {byRecentChange} from "/ordering.mjs";
+import {namedPortrait, sessionPerson, updatePortraits} from "/portraits.mjs";
+import {nestView} from "/ordering.mjs";
 
 const view = document.querySelector("#session-view");
 const showOffline = document.querySelector("#show-offline");
 const counts = document.querySelector("#node-counts");
+const clearNests = document.querySelector("#clear-nests");
+const selectedNests = new Set();
 const table = document.querySelector("#session-table-scroll");
 const rows = document.querySelector("#session-rows");
 const feedback = document.querySelector("#session-feedback");
@@ -52,21 +54,22 @@ function updateElapsedTimes() {
   }
 }
 
-function renderCounts() {
-  const nodes = new Map();
-  for (const session of sessions) {
-    if (!nodes.has(session.node)) nodes.set(session.node, {total: 0, online: 0});
-    const count = nodes.get(session.node);
-    count.total += 1;
-    count.online += Number(session.online);
-  }
+function renderCounts(nodes) {
+  const focused = counts.contains(document.activeElement) ? document.activeElement.dataset.node : null;
   const items = [];
   for (const [node, count] of [...nodes].sort(([left], [right]) => names.compare(left, right))) {
     const item = document.createElement("li");
-    item.append(label("strong", node), label("span", count.online + "/" + count.total + " online"));
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "chip";
+    button.dataset.node = node;
+    button.setAttribute("aria-pressed", selectedNests.has(node));
+    button.append(label("strong", node), label("span", count.online + "/" + count.total + " online"));
+    item.append(button);
     items.push(item);
   }
   counts.replaceChildren(...items);
+  if (focused) [...counts.querySelectorAll("button")].find(b => b.dataset.node === focused)?.focus({preventScroll:true});
 }
 
 function renderRow(session) {
@@ -75,10 +78,8 @@ function renderRow(session) {
   row.dataset.status = current;
 
   const name = document.createElement("th");
-  const identity = document.createElement("span");
-  identity.className = "session-name";
-  identity.append(portrait(sessionPerson(session)), label("span", session.name || session.id));
-  name.append(identity);
+  name.className = "session-name-cell";
+  name.append(namedPortrait(sessionPerson(session)));
   name.scope = "row";
   name.title = session.id;
   const status = label("span", statuses.get(current));
@@ -107,7 +108,9 @@ function renderRow(session) {
 }
 
 function renderTable(roster) {
-  const visible = sessions.filter(session => session.online || showOffline.checked).sort(byRecentChange);
+  const {visible, totals} = nestView(sessions, selectedNests, showOffline.checked);
+  renderCounts(totals);
+  clearNests.hidden = visible.length > 0 || !selectedNests.size;
   const fragment = document.createDocumentFragment();
   for (const session of visible) fragment.append(renderRow(session));
   rows.replaceChildren(fragment);
@@ -122,10 +125,12 @@ function renderFeedback() {
       "Could not refresh sessions. Showing the last results.", true);
   } else if (signature === null) {
     announce("Loading sessions…");
+  } else if (table.hidden && selectedNests.size) {
+    announce("No sessions match these filters.");
   } else if (!sessions.length) {
-    announce("No sessions have been published.");
+    announce("No rooks yet.");
   } else {
-    announce(table.hidden ? "No online sessions. Select Show offline sessions to see the last published sessions." : "");
+    announce(table.hidden ? "No rooks are online. Select Show offline sessions to see past sessions." : "");
   }
 }
 
@@ -145,7 +150,6 @@ export async function refreshSessions(force = false) {
     const nextSignature = JSON.stringify(data.sessions);
     if (force || signature !== nextSignature) {
       sessions = data.sessions;
-      renderCounts();
       renderTable(sessions);
       signature = nextSignature;
     }
@@ -177,4 +181,22 @@ export function showSessions(visible) {
 showOffline.addEventListener("change", () => {
   renderTable();
   renderFeedback();
+});
+
+
+counts.addEventListener("click", event => {
+  const button = event.target.closest("button[data-node]");
+  if (!button) return;
+  const node = button.dataset.node;
+  if (selectedNests.has(node)) selectedNests.delete(node);
+  else selectedNests.add(node);
+  renderTable();
+  renderFeedback();
+});
+
+clearNests.addEventListener("click", () => {
+  selectedNests.clear();
+  renderTable();
+  renderFeedback();
+  (counts.querySelector("button") || showOffline).focus();
 });

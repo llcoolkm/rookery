@@ -6,7 +6,9 @@ test("dashboard routes recognize full keys, pair links and malformed hashes", as
   const id = "00000000-0000-4000-8000-000000000001";
   const key = "test-host/test_provider:" + id;
   for (const address of [key, encodeURIComponent(key)]) {
-    assert.deepEqual(dashboardRoute("#/session/" + address), {view:"profile", key});
+    for (const prefix of ["#/session/", "#profile/", "#/profile/"]) {
+      assert.deepEqual(dashboardRoute(prefix + address), {view:"profile", key});
+    }
   }
   assert.deepEqual(dashboardRoute("#/conversation/" + id + "/" + id), {view:"conversations", pair:[id,id]});
   assert.deepEqual(dashboardRoute("#sessions"), {view:"sessions"});
@@ -55,16 +57,31 @@ test("profile renders offline facts and directional outcomes; unknown keys show 
   };
   function all(node) { return [node, ...node.children.flatMap(all)]; }
   await showProfile(key);
+  assert.deepEqual(dom["#profile-content"].children.map(n => n.id || n.className),
+    ["profile-card profile-identity", "profile-stats", "profile-activity", "profile-recent", "profile-partners"]);
   const elements = all(dom["#profile-content"]);
+  assert.deepEqual(elements.filter(n => n.tag === "h3").map(n => n.textContent),
+    ["Caws", "Daily activity", "Recent caws", "Frequent partners"]);
+  assert.ok(elements.some(n => n.className === "profile-recent-list" && n.children[0].textContent === "No caws recorded."));
   const facts = elements.filter(n => n.tag === "dt").map(n => n.textContent);
   assert.ok(facts.includes("Last seen") && facts.includes("First message"));
   assert.ok(!facts.includes("Status since"));
   const rows = elements.filter(n => n.tag === "tr").map(n => n.children.map(cell => String(cell.textContent)));
   assert.deepEqual(rows.find(row => row[0] === "Uncertain"), ["Uncertain", "2", "4"]);
   assert.deepEqual(rows.find(row => row[0] === "Cancelled"), ["Cancelled", "3", "1"]);
+  const partner = {id:"other/claude:00000000-0000-4000-8000-000000000002", name:"Partner", provider:"claude", host:"other"};
+  const pairId = "00000000-0000-4000-8000-000000000003";
+  data.partners = [{session:partner, conversation:pairId, count:5}];
   data.session.online = true;
   await showProfile(key);
   assert.ok(all(dom["#profile-content"]).some(n => n.tag === "dt" && n.textContent === "Status since"));
+  const partnerRow = all(dom["#profile-content"]).find(n => n.className === "profile-partner");
+  const [partnerProfile, conversation] = partnerRow.children;
+  assert.equal(partnerProfile.href, "#/session/" + encodeURIComponent(partner.id));
+  assert.ok(all(partnerProfile).some(n => n.textContent === "Partner"));
+  assert.ok(all(partnerProfile).some(n => n.className === "av"));
+  assert.equal(conversation.href, "#/conversation/" + pairId);
+  assert.deepEqual(all(partnerRow).filter(n => n.tag === "a"), [partnerProfile, conversation]);
   global.fetch = async () => ({status:404});
   await showProfile(key);
   assert.equal(dom["#profile-feedback"].textContent, "Session not found.");

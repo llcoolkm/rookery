@@ -1,5 +1,5 @@
 import {dashboardRoute} from "/routing.mjs";
-import {hasPortraitRoster, nameOf, portrait, providerOf, providers, sessionPerson, setPortraitTheme, themeBase, updatePortraits} from "/portraits.mjs";
+import {hasPortraitRoster, namedPortrait, nameOf, portrait, providerOf, providers, sessionPerson, setPortraitTheme, themeBase, updatePortraits} from "/portraits.mjs";
 import {byRecentChange, orderedPair} from "/ordering.mjs";
 import {refreshSessions, showSessions} from "/sessions.js";
 import {hideProfile, showProfile} from "/profile.mjs";
@@ -199,18 +199,24 @@ async function loadRail(force = false) {
   } finally { if (railRequest === request) railRequest = null; }
 }
 
+function pairNames(first, second) {
+  const pair = el("span", "pair-names");
+  const arrow = el("span", "pair-arrow", "⇄");
+  arrow.setAttribute("aria-hidden", "true");
+  pair.append(namedPortrait(first), arrow, namedPortrait(second));
+  return pair;
+}
+
 function threadItem(thread) {
   const item = el("li", "thread");
   const button = el("button", "thread-choice");
   button.type = "button";
   button.dataset.thread = thread.id;
   button.setAttribute("aria-pressed", selectedId === thread.id);
-  const pair = el("span", "pair");
   const [first, second] = orderedPair(thread);
-  pair.append(portrait(first), portrait(second));
-  const content = el("span", "thread-copy");
-  content.append(el("span", "t-names", nameOf(first) + " ⇄ " + nameOf(second)),
-    el("span", "t-snip", thread.preview == null ? "Body expired" : nameOf(thread.sender) + ": " + thread.preview));
+  button.title = "Open conversation";
+  const action = el("span", "visually-hidden", "Open conversation between " + nameOf(first) + " and " + nameOf(second));
+  const content = el("span", "t-snip", thread.preview == null ? "Body expired" : nameOf(thread.sender) + ": " + thread.preview);
   const side = el("span", "t-side");
   side.append(timeLabel(thread.created));
   if (thread.unread > 0) {
@@ -219,13 +225,13 @@ function threadItem(thread) {
     side.append(count);
     item.classList.add("unread");
   } else side.append(delivery(thread.status));
-  button.append(content, side);
+  button.append(action, content, side);
   button.addEventListener("click", () => {
     const hash = "#/conversation/" + encodeURIComponent(thread.id);
     if (location.hash === hash) selectThread(thread.id, true);
     else location.hash = hash;
   });
-  item.append(pair, button);
+  item.append(pairNames(first, second), button);
   return item;
 }
 
@@ -249,7 +255,7 @@ async function loadThreads(append = false) {
     haveThreads = true;
     nextBefore = data.next_before;
     loadOlder.hidden = nextBefore == null;
-    announce("#list-feedback", threads.size ? "" : activeFilters.size ? "No conversations match these filters." : "No conversations yet.");
+    announce("#list-feedback", threads.size ? "" : activeFilters.size ? "No pairs match these filters." : "No caws recorded.");
     renderFilters();
     if (!append && !dashboardRoute(location.hash).pair) {
       const next = threads.has(selectedId) ? selectedId : data.threads[0]?.id;
@@ -277,7 +283,7 @@ function renderMessages(messages, firstParticipantId) {
     row.tabIndex = -1;
     const bubble = el("div", "bubble");
     const who = el("div", "who");
-    who.append(el("b", "", nameOf(m.sender)), el("span", "", [providerOf(m.sender), m.sender.host].filter(Boolean).join(" · ")),
+    who.append(namedPortrait(m.sender), el("span", "", [providerOf(m.sender), m.sender.host].filter(Boolean).join(" · ")),
       el("span", "kind", m.kind));
     bubble.append(who);
     const parent = byId.get(m.in_reply_to);
@@ -294,7 +300,7 @@ function renderMessages(messages, firstParticipantId) {
     const foot = el("div", "foot");
     foot.append(timeLabel(m.created, clock), delivery(m.status, m.expires));
     bubble.append(foot);
-    row.append(portrait(m.sender), bubble);
+    row.append(bubble);
     items.set(m.id, row);
     fragment.append(row);
   }
@@ -312,13 +318,11 @@ async function selectThread(id, open = false, messageId) {
   if (open) workspace.classList.add("thread-open");
   const title = $("#transcript-title");
   const meta = $("#participants");
-  const pair = $("#chat-pair");
   function header(thread) {
     const [first, second] = orderedPair(thread);
-    pair.replaceChildren(portrait(first), portrait(second));
-    title.textContent = nameOf(first) + " ⇄ " + nameOf(second);
+    title.replaceChildren(pairNames(first, second));
     meta.textContent = providerOf(first) + " · " + first.host + " ⇄ " + providerOf(second) + " · " + second.host +
-      " · " + thread.count + (thread.count === 1 ? " message" : " messages");
+      " · " + thread.count + (thread.count === 1 ? " caw" : " caws");
     meta.hidden = false;
     return first.id;
   }
@@ -326,12 +330,11 @@ async function selectThread(id, open = false, messageId) {
   if (summary) header(summary);
   else {
     title.textContent = "Transcript";
-    pair.replaceChildren();
     meta.hidden = true;
   }
   if (!id) {
     transcript.replaceChildren();
-    announce("#transcript-feedback", "Select a conversation to read its messages.");
+    announce("#transcript-feedback", "Select a pair to hear their caws.");
     return;
   }
   if (open && getComputedStyle(back).display !== "none") title.focus({preventScroll: true});
@@ -349,7 +352,7 @@ async function selectThread(id, open = false, messageId) {
       items.get(messageId).scrollIntoView({block:"center"});
       items.get(messageId).focus({preventScroll:true});
     }
-    announce("#transcript-feedback", data.messages.length ? "" : "There are no messages in this conversation.");
+    announce("#transcript-feedback", data.messages.length ? "" : "No caws recorded.");
   } catch {
     if (!request.signal.aborted) announce("#transcript-feedback", "Could not load this transcript. Use Refresh to try again.", true);
   }
@@ -470,9 +473,10 @@ function showPage(event) {
     missing.querySelector("h2").focus();
   }
   search.closest(".search")?.toggleAttribute("hidden", workspace.hidden);
-  $("#dashboard-title").textContent = {conversations:"Conversations", sessions:"Sessions", profile:"Session profile", missing:"Not found"}[route.view];
+  const isProfile = route.view === "profile";
+  $("#dashboard-title").textContent = {conversations:"Caws", sessions:"Rooks", profile:"Rook", missing:"Not found"}[route.view];
   document.title = $("#dashboard-title").textContent + " · Rookery";
-  for (const [link, current] of [["#sessions-link", isSessions], ["#conversations-link", !workspace.hidden]]) {
+  for (const [link, current] of [["#sessions-link", isSessions || isProfile], ["#conversations-link", !workspace.hidden]]) {
     if (current) $(link).setAttribute("aria-current", "page");
     else $(link).removeAttribute("aria-current");
   }
@@ -484,12 +488,13 @@ function showPage(event) {
     listRequest?.abort();
     transcriptRequest?.abort();
   }
-  if (route.view === "profile") {
+  if (isProfile) {
     const previous = history.state?.profileBack ?? (event?.oldURL ? new URL(event.oldURL).hash : "#sessions");
     history.replaceState({profileBack:previous}, "");
     const from = $("#profile-back");
     from.href = previous || "#conversations";
-    from.textContent = previous === "#sessions" ? "← Back to Sessions" : previous.startsWith("#/session/") ? "← Back to profile" : "← Back to Conversations";
+    const backView = dashboardRoute(previous).view;
+    from.textContent = backView === "sessions" ? "← Back to rooks" : backView === "profile" ? "← Back to rook" : "← Back to Caws";
     if (!hasPortraitRoster()) loadRail();
     showProfile(route.key, true);
     return;

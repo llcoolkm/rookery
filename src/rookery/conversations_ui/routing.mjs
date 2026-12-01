@@ -5,9 +5,10 @@ const conversation = new RegExp("^#/conversation/(" + uuid + ")(?:/(" + uuid + "
 export function dashboardRoute(hash) {
   if (!hash || hash === "#" || hash === "#conversations") return {view:"conversations"};
   if (hash === "#sessions") return {view:"sessions"};
-  if (hash.startsWith("#/session/")) {
+  const profilePrefix = ["#/session/", "#profile/", "#/profile/"].find(prefix => hash.startsWith(prefix));
+  if (profilePrefix) {
     try {
-      const key = decodeURIComponent(hash.slice("#/session/".length));
+      const key = decodeURIComponent(hash.slice(profilePrefix.length));
       if (sessionKey.test(key)) return {view:"profile", key};
     } catch { /* Invalid percent encoding. */ }
     return {view:"missing", message:"Session not found."};

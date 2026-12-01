@@ -163,7 +163,7 @@ Install the wheel with uv, selecting the interpreter explicitly.
 earlier in PATH may be older:
 
 ```sh
-uv tool install --python /usr/bin/python3 ./rookery_agents-0.4.5-py3-none-any.whl
+uv tool install --python /usr/bin/python3 ./rookery_agents-0.4.6-py3-none-any.whl
 ```
 
 For a dedicated environment instead of `uv tool`:
@@ -171,7 +171,7 @@ For a dedicated environment instead of `uv tool`:
 ```sh
 uv venv --python /usr/bin/python3 "$HOME/.local/share/rookery/venv"
 uv pip install --python "$HOME/.local/share/rookery/venv/bin/python" \
-  ./rookery_agents-0.4.5-py3-none-any.whl
+  ./rookery_agents-0.4.6-py3-none-any.whl
 export PATH="$HOME/.local/share/rookery/venv/bin:$PATH"
 ```
 
@@ -314,7 +314,7 @@ until the session returns or the message expires.
 
 In 0.4.0, the hub moves old aliases into a compatibility lookup. Alias-based
 addressing, `enroll --alias` and `clear-alias` are deprecated and remain available
-in 0.4.5. Transition scripts to exact keys and use the
+in 0.4.6. Transition scripts to exact keys and use the
 visible session name for interactive sends. Legacy aliases resolve only to
 online enrolled sessions.
 
@@ -633,9 +633,9 @@ sudo systemctl enable --now rookery-hub.service
 
 The repository's Dockerfile builds a hub image that runs as UID 10001 with a
 volume at `/data`; release builds publish it as `ghcr.io/llcoolkm/rookery`.
-Tags are the release versions with a `v` prefix, such as `v0.4.5`; there is no
+Tags are the release versions with a `v` prefix, such as `v0.4.6`; there is no
 `latest` tag. Pin a version, and preferably the digest
-(`ghcr.io/llcoolkm/rookery:v0.4.5@sha256:...`), so an update is a deliberate
+(`ghcr.io/llcoolkm/rookery:v0.4.6@sha256:...`), so an update is a deliberate
 change. Inside the container the listeners must bind all interfaces; publish
 them on the host's loopback only:
 
@@ -646,7 +646,7 @@ docker run -d --name rookery-hub --restart unless-stopped \
   -v rookery-hub-data:/data \
   -v /etc/rookery-hub/tokens.json:/run/rookery/tokens.json:ro \
   -p 127.0.0.1:8787:8787 -p 127.0.0.1:8788:8788 \
-  ghcr.io/llcoolkm/rookery:v0.4.5 \
+  ghcr.io/llcoolkm/rookery:v0.4.6 \
   hub serve --db /data/state/hub.sqlite3 --tokens /run/rookery/tokens.json \
   --listen 0.0.0.0:8787 --metrics-listen 0.0.0.0:8788
 ```
@@ -963,30 +963,34 @@ must serve HTTPS only. Thirty days of message bodies sit behind that one
 password: restrict the route to private or VPN addresses unless you have a
 reason not to, and rate-limit it.
 
-In **Conversations**, press `/` to focus search. Select provider and node
+In **Caws**, press `/` to focus search. Select provider and node
 chips or **Open asks** to filter the thread list. Avatars follow session
 identities, so sessions sharing a display name can be told apart. The gear
 opens the avatar and appearance settings. Corvids (plates) is the default.
 The browser remembers each viewer’s choices locally.
 
-The **Online** strip shows sessions by most recent status change. The ring
+The **In the rookery** strip shows sessions by most recent status change. The ring
 around an avatar is green for idle, blue for busy, amber for waiting and grey
 for unknown. The avatar’s tooltip and accessible name include its status. Scroll the strip
 horizontally to see more sessions.
 
-Select a session avatar to open its profile. The profile separates sent and received
+Select a session name or avatar to open its profile. The **Rooks** tab is marked current
+while a profile is open. The profile separates sent and received
 message and delivery counts and shows daily activity, frequent partners and
 recent messages. Median reply time starts at the earlier recorded host receipt
 or inbox read. If presence history is unavailable, the latest message supplies
 the last-seen timestamp.
-Partner and activity links open the corresponding conversation. The first
+In a partner row, the name opens the profile and the message count opens
+the conversation. Recent activity links open the corresponding message. The first
 message provides the earliest recorded activity when a creation time is
 unavailable.
 
-The **Sessions** tab refreshes every five seconds and shows live sessions on
-every node, including published sessions awaiting enrollment. Use **Show offline**
+The **Rooks** tab refreshes every five seconds. It shows per-node counts
+under **Nests** and lists live sessions, including those awaiting enrollment.
+Select one or more nests to filter the table by node. Each chip keeps its
+total count as the table is filtered. Use **Show offline**
 to include past session records. Offline rows appear dimmed. Each session
-uses the same avatar and provider badge here and in Conversations.
+uses the same avatar and provider badge here and in Caws.
 Both this table and the online rail show
 the most recent status change first, with ties ordered by name and ID.
 Metadata such as working directory and tmux

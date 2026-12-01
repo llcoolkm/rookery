@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.6
+
+- The dashboard tabs are Caws and Rooks. Open a session profile by clicking
+  its name or avatar. Select one or more Nests to filter the Rooks table by node.
+- The profile keeps daily activity beneath identity and statistics. Recent
+  messages scroll inside the adjacent card on desktop.
+
 ## 0.4.5
 
 - Session profiles show separate sent and received delivery outcomes. Reply

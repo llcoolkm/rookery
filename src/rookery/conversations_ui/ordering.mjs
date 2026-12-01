@@ -12,3 +12,18 @@ export function byRecentChange(left, right) {
 export function orderedPair({sender, recipient}) {
   return sender.id <= recipient.id ? [sender, recipient] : [recipient, sender];
 }
+
+// Keep counts over the complete snapshot, including suppressed offline rows.
+// A selected nest that disappears on refresh stays available to deselect.
+export function nestView(sessions, selected, showOffline) {
+  const totals = new Map([...selected].map(node => [node, {online:0, total:0}]));
+  const visible = [];
+  for (const session of sessions) {
+    if (!totals.has(session.node)) totals.set(session.node, {online:0, total:0});
+    const count = totals.get(session.node);
+    count.total++;
+    if (session.online) count.online++;
+    if ((showOffline || session.online) && (!selected.size || selected.has(session.node))) visible.push(session);
+  }
+  return {totals, visible:visible.sort(byRecentChange)};
+}

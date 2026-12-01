@@ -115,3 +115,25 @@ test("a direct Sessions visit uses the same slot and badge as rail and chat thro
     }
   }
 });
+
+test("avatar and visible name share a single full-key profile link", async t => {
+  const {namedPortrait} = await import("../src/rookery/conversations_ui/portraits.mjs");
+  const element = tag => ({
+    tag, children: [], dataset: {}, append(...nodes) { this.children.push(...nodes); },
+    setAttribute(key, value) { this[key] = value; },
+  });
+  global.document = {createElement: element};
+  t.after(() => { delete global.document; });
+  const a = {name: "Twins", provider: "codex", host: "host", id: "host/codex:00000000-0000-4000-8000-000000000001"};
+  const b = {...a, id: "host/codex:00000000-0000-4000-8000-000000000002"};
+  const descendants = node => [node, ...node.children.flatMap(descendants)];
+  for (const person of [a, b]) {
+    const link = namedPortrait(person, "Codex · host");
+    assert.equal(link.href, "#/session/" + encodeURIComponent(person.id));
+    const nodes = descendants(link);
+    assert.deepEqual(nodes.filter(n => n.tag === "a" || n.tag === "button"), [link]);
+    assert.ok(nodes.some(n => n.className === "av" && n.dataset.id === person.id));
+    assert.ok(nodes.some(n => n.className === "profile-name" && n.textContent === person.name));
+  }
+  assert.equal(namedPortrait({id:"hub", system:true}).tag, "span");
+});
