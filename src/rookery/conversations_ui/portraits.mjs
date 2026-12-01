@@ -6,6 +6,8 @@ const avatarAssignments = {slots: new Map(), online: new Set()};
 let onlineIds;
 let theme = "corvids-vibrant";
 
+export function hasPortraitRoster() { return onlineIds !== undefined; }
+
 function sessionKey(session) { return session.node + "/" + session.provider + ":" + session.id; }
 
 export function sessionPerson(session) {
