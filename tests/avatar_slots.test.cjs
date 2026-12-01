@@ -82,6 +82,7 @@ test("a direct Sessions visit uses the same slot and badge as rail and chat thro
       children: [], dataset: {}, classList: {toggle() {}},
       append(child) { this.children.push(child); },
       querySelector(selector) { return this.children.find(child => child.className === selector.slice(1)); },
+      setAttribute(key, value) { this[key] = value; },
       getAttribute(key) { return this[key] ?? null; },
     };
   }
@@ -99,6 +100,8 @@ test("a direct Sessions visit uses the same slot and badge as rail and chat thro
   assert.notEqual(rows[0].querySelector(".a").src, rows[1].querySelector(".a").src);
   const target = roster[1];
   const rail = portrait(sessionPerson(target));
+  assert.equal(rail.href, "#/session/" + encodeURIComponent(sessionPerson(target).id));
+  assert.match(rail.getAttribute("aria-label"), /View profile for Twin/);
   const chat = portrait({id: `host/codex:${target.id}`, host: "host", provider: "codex", name: "Twin"});
   tiles.push(rail, chat);
   for (const theme of ["corvids-vibrant", "emblems"]) {

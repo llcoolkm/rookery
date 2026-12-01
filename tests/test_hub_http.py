@@ -1,5 +1,6 @@
 import asyncio
 import base64
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -13,7 +14,7 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 import uuid
 
-from rookery.conversations import _participant, _thread_page, _transcript, create_conversations_app
+from rookery.conversations import _participant, _session_profile, _thread_page, _transcript, create_conversations_app
 from rookery.core import Error
 from rookery.hub import Hub, MAX_REQUEST, MESSAGE_BODY_RETENTION, authenticate_hash_file, create_app
 from rookery.hub_http import listener, serve, snapshot_once
@@ -335,6 +336,131 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(Error, error):
                     await serve(args)
                 self.assertFalse(db.exists())
+
+    def _profile_sessions(self):
+        rows = [{'id': str(uuid.uuid4()), 'provider': provider, 'name': 'Reviewer', 'status': 'idle'}
+                for provider in ('claude', 'codex', 'agy')]
+        keys = [f"server/{r['provider']}:{r['id']}" for r in rows]
+        self.hub.call('server', 'publish', {'sessions': rows})
+        for key in keys:
+            self.hub.call('server', 'enroll', {'target': key})
+        return keys
+
+    def test_profile_counts_response_time_and_pair_links(self):
+        start = time.time()
+        with patch('rookery.hub.time.time', return_value=start) as clock:
+            target, peer, other = self._profile_sessions()
+            # One missing receipt, two host receipts and one inbox read.
+            first_id = None
+            for index, delay in enumerate((0, 4, 12, 8)):
+                clock.return_value = start + 30 * index
+                ask = self.hub.call('server', 'send', {'actor': peer, 'to': target, 'body': 'ask', 'id': str(uuid.uuid4())})
+                first_id = first_id or ask['id']
+                clock.return_value += 2
+                if index == 1:
+                    self.hub.call('server', 'read', {'actor': target, 'message_ids': [ask['id']]})
+                elif index > 1:
+                    self.hub.call('server', 'received', {'message_id': ask['id']})
+                clock.return_value += delay
+                self.hub.call('server', 'reply', {'actor': target, 'message_id': ask['id'], 'body': 'reply',
+                                                  'id': str(uuid.uuid4())})
+                if index == 2:
+                    self.assertEqual(_session_profile(self.hub, target)['response_time'],
+                                     {'samples': 2, 'median_seconds': None})
+
+            other_id = str(uuid.uuid4())
+            for sender, recipient, kind, mid in [(target, other, 'ask', other_id), (peer, target, 'ask', str(uuid.uuid4())),
+                                                  (peer, target, 'inform', str(uuid.uuid4()))]:
+                clock.return_value += 1
+                self.hub.call('server', 'send', {'actor': sender, 'to': recipient, 'kind': kind,
+                                                 'id': mid, 'body': kind})
+            profile = _session_profile(self.hub, target)
+            self.assertEqual(profile['sent'], {'total': 5, 'reply': 4, 'ask': 1, 'inform': 0})
+            self.assertEqual(profile['received'], {'total': 6, 'reply': 0, 'ask': 5, 'inform': 1})
+            self.assertEqual(profile['outcomes'], {'replied': 4, 'submitted': 0, 'failed': 0, 'expired': 0})
+            self.assertEqual(profile['open_asks'], {'sent': 1, 'received': 1})
+            self.assertEqual(profile['response_time'], {'samples': 3, 'median_seconds': 8})
+            self.assertEqual([(p['session']['id'], p['count'], p['conversation']) for p in profile['partners']],
+                             [(peer, 10, first_id), (other, 1, other_id)])
+            self.assertEqual(len(profile['recent']), 10)
+            latest = profile['recent'][0]
+            self.assertEqual((latest['id'], latest['direction'], latest['partner']['id'], latest['conversation']),
+                             (mid, 'received', peer, first_id))
+
+            self.hub.call('server', 'publish', {'sessions': [
+                {'id': target.split(':')[1], 'provider': 'claude', 'name': 'Reviewer', 'status': 'idle'}]})
+            for status in ('submitted', 'failed', 'expired'):
+                mid = str(uuid.uuid4())
+                self.hub.call('server', 'send', {'actor': peer, 'to': target, 'kind': 'inform',
+                                                 'id': mid, 'body': status, 'ttl': 5})
+                if status == 'expired':
+                    clock.return_value += 6
+                    self.hub.maintain()
+                else:
+                    claim = self.hub.call('server', 'claim', {'message_id': mid})['delivery']
+                    self.hub.call('server', 'result', {'message_id': mid, 'claim_id': claim['claim_id'],
+                                                       'status': status})
+            self.assertEqual(_session_profile(self.hub, target)['outcomes'],
+                             {'replied': 4, 'submitted': 1, 'failed': 1, 'expired': 1})
+
+    async def test_profile_auth_unknown_retention_and_activity_window(self):
+        hashes = self.root / 'viewer.json'
+        hashes.write_text(json.dumps({'viewer': hashlib.sha256(self.token.encode()).hexdigest()}))
+        hashes.chmod(0o600)
+        app = create_conversations_app(self.hub, hashes)
+        host = (b'host', b'localhost')
+        auth = (b'authorization', b'Basic ' + base64.b64encode(f'viewer:{self.token}'.encode()))
+
+        async def profile(key, *headers):
+            status, body = await self.request(app=app, path='/api/sessions/' + key, method='GET',
+                                              auth=False, extra_headers=(host, *headers))
+            return status, json.loads(body)
+
+        first = datetime(2026, 6, 1, 23, 59, tzinfo=timezone.utc).timestamp()
+        with patch('rookery.hub.time.time', return_value=first) as clock:
+            target, peer, empty = self._profile_sessions()
+            self.assertEqual((await profile(target))[0], 401)
+            self.assertEqual((await profile(target, auth, (b'sec-fetch-site', b'cross-site')))[0], 403)
+            self.assertEqual((await profile('server/codex:' + str(uuid.uuid4()), auth))[0], 404)
+            self.assertEqual((await profile('server/not-an-address', auth))[0], 400)
+            status, info = await profile(empty, auth)
+            self.assertEqual(status, 200)
+            self.assertIsNone(info['first_seen'])
+            self.assertIsNone(info['first_seen_source'])
+            self.assertIsNone(info['age_seconds'])
+            self.assertEqual(info['activity'], [])
+            self.assertEqual(info['session']['last_seen'], first)
+            self.assertTrue(info['session']['online'])
+            self.assertEqual(info['session']['id'], empty)
+
+            msg_id = str(uuid.uuid4())
+            self.hub.call('server', 'send', {'actor': target, 'to': peer, 'id': msg_id, 'body': 'retained ask'})
+            self.hub.call('server', 'ack', {'actor': peer, 'message_id': msg_id})
+            clock.return_value += 2 * 86400
+            self.hub.call('server', 'send', {'actor': peer, 'to': target, 'id': str(uuid.uuid4()), 'body': 'new ask'})
+            status, info = await profile(target, auth)
+            self.assertEqual(status, 200)
+            self.assertEqual(info['activity'], [{'day': '2026-06-01', 'sent': 1, 'received': 0},
+                                               {'day': '2026-06-02', 'sent': 0, 'received': 0},
+                                               {'day': '2026-06-03', 'sent': 0, 'received': 1}])
+            self.assertEqual(info['first_seen'], first)
+            self.assertEqual(info['first_seen_source'], 'first_message')
+            self.assertEqual(info['age_seconds'], 2 * 86400)
+            self.assertEqual(info['recent'][-1]['body'], 'retained ask')
+
+            clock.return_value += 92 * 86400
+            status, info = await profile(target, auth)
+            self.assertEqual(status, 200)
+            self.assertEqual(len(info['activity']), 90)
+            self.assertTrue(all(not day['sent'] and not day['received'] for day in info['activity']))
+            self.assertIsNone(info['recent'][-1]['body'])  # cutoff applies before maintenance
+            self.assertFalse(info['session']['online'])
+            self.hub.maintain()
+            status, archived = await profile(target, auth)
+            self.assertEqual(status, 200)  # directory row gone, history still known
+            self.assertIsNone(archived['session']['last_seen'])
+            self.assertEqual(archived['first_seen'], first)
+            self.assertEqual((await profile(empty, auth))[0], 404)
 
     async def test_sessions_requires_viewer_and_includes_unenrolled_remote_and_offline_rows(self):
         hashes = self.root / 'viewer.json'
