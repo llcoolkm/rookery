@@ -163,7 +163,7 @@ Install the wheel with uv, selecting the interpreter explicitly.
 earlier in PATH may be older:
 
 ```sh
-uv tool install --python /usr/bin/python3 ./rookery_agents-0.4.1-py3-none-any.whl
+uv tool install --python /usr/bin/python3 ./rookery_agents-0.4.2-py3-none-any.whl
 ```
 
 For a dedicated environment instead of `uv tool`:
@@ -171,7 +171,7 @@ For a dedicated environment instead of `uv tool`:
 ```sh
 uv venv --python /usr/bin/python3 "$HOME/.local/share/rookery/venv"
 uv pip install --python "$HOME/.local/share/rookery/venv/bin/python" \
-  ./rookery_agents-0.4.1-py3-none-any.whl
+  ./rookery_agents-0.4.2-py3-none-any.whl
 export PATH="$HOME/.local/share/rookery/venv/bin:$PATH"
 ```
 
@@ -314,7 +314,7 @@ until the session returns or the message expires.
 
 In 0.4.0, the hub moves old aliases into a compatibility lookup. Alias-based
 addressing, `enroll --alias` and `clear-alias` are deprecated and remain available
-in 0.4.1. Transition scripts to exact keys and use the
+in 0.4.2. Transition scripts to exact keys and use the
 visible session name for interactive sends. Legacy aliases resolve only to
 online enrolled sessions.
 
@@ -633,9 +633,9 @@ sudo systemctl enable --now rookery-hub.service
 
 The repository's Dockerfile builds a hub image that runs as UID 10001 with a
 volume at `/data`; release builds publish it as `ghcr.io/llcoolkm/rookery`.
-Tags are the release versions with a `v` prefix, such as `v0.4.1`; there is no
+Tags are the release versions with a `v` prefix, such as `v0.4.2`; there is no
 `latest` tag. Pin a version, and preferably the digest
-(`ghcr.io/llcoolkm/rookery:v0.4.1@sha256:...`), so an update is a deliberate
+(`ghcr.io/llcoolkm/rookery:v0.4.2@sha256:...`), so an update is a deliberate
 change. Inside the container the listeners must bind all interfaces; publish
 them on the host's loopback only:
 
@@ -646,7 +646,7 @@ docker run -d --name rookery-hub --restart unless-stopped \
   -v rookery-hub-data:/data \
   -v /etc/rookery-hub/tokens.json:/run/rookery/tokens.json:ro \
   -p 127.0.0.1:8787:8787 -p 127.0.0.1:8788:8788 \
-  ghcr.io/llcoolkm/rookery:v0.4.1 \
+  ghcr.io/llcoolkm/rookery:v0.4.2 \
   hub serve --db /data/state/hub.sqlite3 --tokens /run/rookery/tokens.json \
   --listen 0.0.0.0:8787 --metrics-listen 0.0.0.0:8788
 ```
@@ -853,7 +853,9 @@ A healthy hub does not prove that a recipient is loaded or eligible for input.
 
 ### Conversations dashboard
 
-The optional dashboard shows hub-wide message threads and delivery states. It
+The optional dashboard groups messages by the two full session keys. Each
+transcript includes separate sends in either direction and preserves reply
+quotes. The list shows the latest delivery state for each pair. It
 shows a placeholder for bodies already cleared by retention. Older sessions
 whose directory records have expired appear under their session IDs. The unread
 badge counts pending or dispatching messages that the recipient has yet to read.
@@ -965,7 +967,9 @@ The browser remembers each viewer’s choices locally.
 
 The **Sessions** tab refreshes every five seconds and shows live sessions on
 every node, including published sessions awaiting enrollment. Use **Show offline**
-to include past session records. Metadata such as working directory and tmux
+to include past session records. Both this table and the online rail show
+the most recent status change first, with ties ordered by name and ID.
+Metadata such as working directory and tmux
 coordinates appears when the provider and helper supply it.
 
 Run `rookery sessions` for the terminal table, or `rookery sessions --watch 5`

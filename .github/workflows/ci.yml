@@ -28,9 +28,9 @@ jobs:
         run: python3 scripts/check_release.py
       - name: Unit tests
         run: uv run --frozen --extra hub python -m unittest discover -s tests -v
-      - name: Check dashboard avatar assignments
+      - name: Check dashboard behavior
         if: matrix.python == '3.11'
-        run: node --test tests/avatar_slots.test.cjs
+        run: node --test tests/*.test.cjs
       - name: Build distributions
         run: |
           export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)

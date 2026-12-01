@@ -1,4 +1,5 @@
 import "/themes/themes.js";
+import {byRecentChange, orderedPair} from "/ordering.mjs";
 import {refreshSessions, showSessions} from "/sessions.js";
 
 const $ = selector => document.querySelector(selector);
@@ -187,7 +188,7 @@ function renderFilters() {
 
 function renderRail() {
   const rail = $("#rail");
-  const visible = sessions.filter(session => session.online);
+  const visible = sessions.filter(session => session.online).sort(byRecentChange);
   const people = visible.map(s => ({...s, id: s.node + "/" + s.provider + ":" + s.id, host: s.node}));
   onlineIds = people.map(person => person.id);
   const tiles = people.map(person => {
@@ -234,10 +235,11 @@ function threadItem(thread) {
   button.dataset.thread = thread.id;
   button.setAttribute("aria-pressed", selectedId === thread.id);
   const pair = el("span", "pair");
-  pair.append(portrait(thread.sender), portrait(thread.recipient));
+  const [first, second] = orderedPair(thread);
+  pair.append(portrait(first), portrait(second));
   const content = el("span", "thread-copy");
-  content.append(el("span", "t-names", nameOf(thread.sender) + " → " + nameOf(thread.recipient)),
-    el("span", "t-snip", thread.preview ?? "Body expired"));
+  content.append(el("span", "t-names", nameOf(first) + " ⇄ " + nameOf(second)),
+    el("span", "t-snip", thread.preview == null ? "Body expired" : nameOf(thread.sender) + ": " + thread.preview));
   const side = el("span", "t-side");
   side.append(timeLabel(thread.created));
   if (thread.unread > 0) {
@@ -259,7 +261,7 @@ async function loadThreads(append = false) {
   const query = new URLSearchParams(activeFilters);
   if (append) query.set("before", nextBefore);
   loadOlder.disabled = true;
-  announce("#list-feedback", append ? "" : "Loading threads…");
+  announce("#list-feedback", append ? "" : "Loading conversations…");
   try {
     const data = await getJSON("/api/conversations" + (query.size ? "?" + query : ""), request);
     if (request.signal.aborted) return;
@@ -272,7 +274,7 @@ async function loadThreads(append = false) {
     haveThreads = true;
     nextBefore = data.next_before;
     loadOlder.hidden = nextBefore == null;
-    announce("#list-feedback", threads.size ? "" : activeFilters.size ? "No threads match these filters." : "No conversations yet.");
+    announce("#list-feedback", threads.size ? "" : activeFilters.size ? "No conversations match these filters." : "No conversations yet.");
     renderFilters();
     if (!append) {
       const next = threads.has(selectedId) ? selectedId : data.threads[0]?.id;
@@ -281,13 +283,13 @@ async function loadThreads(append = false) {
     }
     updatePortraits();
   } catch {
-    if (!request.signal.aborted) announce("#list-feedback", "Could not load threads. Use Refresh to try again.", true);
+    if (!request.signal.aborted) announce("#list-feedback", "Could not load conversations. Use Refresh to try again.", true);
   } finally {
     if (listRequest === request) { listRequest = null; loadOlder.disabled = false; }
   }
 }
 
-function renderMessages(messages) {
+function renderMessages(messages, firstParticipantId) {
   const byId = new Map(messages.map(m => [m.id, m]));
   const items = new Map();
   const fragment = document.createDocumentFragment();
@@ -296,7 +298,7 @@ function renderMessages(messages) {
     const day = dayFormat.format(new Date(m.created * 1000));
     if (day !== previousDay) { fragment.append(el("li", "day", day)); previousDay = day; }
     const row = el("li", "msg");
-    row.classList.toggle("me", m.sender.id === messages[0].sender.id);
+    row.classList.toggle("me", m.sender.id === firstParticipantId);
     row.tabIndex = -1;
     const bubble = el("div", "bubble");
     const who = el("div", "who");
@@ -341,12 +343,13 @@ async function selectThread(id, open = false) {
     title.textContent = "Transcript";
     meta.hidden = true;
     transcript.replaceChildren();
-    announce("#transcript-feedback", "Select a thread to read its messages.");
+    announce("#transcript-feedback", "Select a conversation to read its messages.");
     return;
   }
-  pair.append(portrait(t.sender), portrait(t.recipient));
-  title.textContent = nameOf(t.sender) + " ⇄ " + nameOf(t.recipient);
-  meta.textContent = providerOf(t.sender) + " · " + t.sender.host + " ⇄ " + providerOf(t.recipient) + " · " + t.recipient.host +
+  const [first, second] = orderedPair(t);
+  pair.append(portrait(first), portrait(second));
+  title.textContent = nameOf(first) + " ⇄ " + nameOf(second);
+  meta.textContent = providerOf(first) + " · " + first.host + " ⇄ " + providerOf(second) + " · " + second.host +
     " · " + t.count + (t.count === 1 ? " message" : " messages");
   meta.hidden = false;
   if (open && getComputedStyle(back).display !== "none") title.focus({preventScroll: true});
@@ -358,8 +361,8 @@ async function selectThread(id, open = false) {
   try {
     const data = await getJSON("/api/conversations/" + encodeURIComponent(id), request);
     if (request.signal.aborted) return;
-    renderMessages(data.messages);
-    announce("#transcript-feedback", data.messages.length ? "" : "There are no messages in this thread.");
+    renderMessages(data.messages, first.id);
+    announce("#transcript-feedback", data.messages.length ? "" : "There are no messages in this conversation.");
   } catch {
     if (!request.signal.aborted) announce("#transcript-feedback", "Could not load this transcript. Use Refresh to try again.", true);
   }

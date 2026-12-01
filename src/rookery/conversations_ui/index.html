@@ -52,18 +52,18 @@
     </aside>
     <section class="panel list" aria-labelledby="threads-title">
       <header>
-        <h2 id="threads-title">Threads</h2>
-        <div id="filters" class="chips" role="group" aria-label="Filter threads"></div>
+        <h2 id="threads-title">Session pairs</h2>
+        <div id="filters" class="chips" role="group" aria-label="Filter conversations"></div>
       </header>
       <div class="thread-scroll">
-        <p id="list-feedback" class="feedback" role="status">Loading threads…</p>
+        <p id="list-feedback" class="feedback" role="status">Loading conversations…</p>
         <ul id="thread-list" class="thread-list"></ul>
-        <button type="button" id="load-older" class="button load-older" hidden>Load older threads</button>
+        <button type="button" id="load-older" class="button load-older" hidden>Load older conversations</button>
       </div>
     </section>
     <section class="panel chat" aria-labelledby="transcript-title">
       <header>
-        <button type="button" id="back" class="button back" aria-label="Back to threads" title="Back to threads">←</button>
+        <button type="button" id="back" class="button back" aria-label="Back to conversations" title="Back to conversations">←</button>
         <div id="chat-pair" class="pair"></div>
         <div class="chat-info">
           <h2 id="transcript-title" tabindex="-1">Transcript</h2>
@@ -71,7 +71,7 @@
         </div>
       </header>
       <div id="transcript-scroll" class="transcript-scroll">
-        <p id="transcript-feedback" class="feedback" role="status">Select a thread to read its messages.</p>
+        <p id="transcript-feedback" class="feedback" role="status">Select a conversation to read its messages.</p>
         <ol id="messages" class="messages"></ol>
       </div>
     </section>
