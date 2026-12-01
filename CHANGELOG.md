@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2
+
+- Conversations shows one transcript per pair of sessions, including separate
+  sends in both directions. Reply quotes still point to the original message.
+- The Sessions view and online rail show the most recent status change first.
+
 ## 0.4.1
 
 - Browse Conversations in a chat view with an online session rail, quoted

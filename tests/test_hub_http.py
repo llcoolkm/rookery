@@ -13,7 +13,7 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 import uuid
 
-from rookery.conversations import _participant, _thread_page, create_conversations_app
+from rookery.conversations import _participant, _thread_page, _transcript, create_conversations_app
 from rookery.core import Error
 from rookery.hub import Hub, MAX_REQUEST, MESSAGE_BODY_RETENTION, authenticate_hash_file, create_app
 from rookery.hub_http import listener, serve, snapshot_once
@@ -119,8 +119,15 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
         ask_id, reply_id = str(uuid.uuid4()), str(uuid.uuid4())
         self.hub.call('server', 'send', {'actor': sender, 'to': recipient, 'body': 'Private ask', 'id': ask_id})
         self.hub.call('laptop', 'reply', {'actor': recipient, 'message_id': ask_id, 'body': 'Private reply', 'id': reply_id})
+        other_id = str(uuid.uuid4())
+        self.hub.call('laptop', 'publish', {'sessions': [
+            {'id': second, 'provider': 'claude', 'status': 'idle', 'name': 'worker'},
+            {'id': other_id, 'provider': 'claude', 'status': 'idle', 'name': 'worker'},
+        ]})
+        other_key = f'laptop/claude:{other_id}'
+        self.hub.call('laptop', 'enroll', {'target': other_key})
         with patch('rookery.conversations.PAGE_SIZE', 1):
-            self.hub.call('server', 'send', {'actor': sender, 'to': recipient, 'body': 'Separate ask', 'id': str(uuid.uuid4())})
+            self.hub.call('server', 'send', {'actor': sender, 'to': other_key, 'body': 'Separate ask', 'id': str(uuid.uuid4())})
             first_page = json.loads((await viewer(path))[1])
             second_page = json.loads((await viewer(path, query=f"before={first_page['next_before']}".encode()))[1])
             self.assertEqual([thread['id'] for thread in second_page['threads']], [ask_id])
@@ -160,6 +167,45 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(json.loads((await viewer(detail))[1])['messages'][0]['body'])
         self.assertEqual((await viewer(f'{path}/{uuid.uuid4()}'))[0], 404)
 
+    def test_pair_groups_independent_chains_in_both_directions(self):
+        target_ids = [str(uuid.uuid4()) for _ in range(3)]
+        sessions = [{'id': sid, 'provider': 'codex', 'status': 'idle', 'name': 'Same name'} for sid in target_ids]
+        keys = ['server/codex:' + sid for sid in target_ids]
+        a, b, c = keys
+        self.hub.call('server', 'publish', {'sessions': sessions})
+        for key in keys:
+            self.hub.call('server', 'enroll', {'target': key})
+
+        def send(sender, recipient, body, kind='ask'):
+            return self.hub.call('server', 'send', {'actor': sender, 'to': recipient, 'kind': kind,
+                                                     'id': str(uuid.uuid4()), 'body': body})['id']
+
+        first = send(a, b, 'First independent ask')
+        other = send(a, c, 'Other session with the same name')
+        second = send(a, b, 'Second independent ask')
+        third = send(b, a, 'Incoming information', 'inform')
+        self.hub.call('server', 'ack', {'actor': a, 'message_id': third})
+        # Change the visible name of A and disconnect B. The exact keys survive.
+        self.hub.call('server', 'publish', {'sessions': [{**sessions[0], 'name': 'Renamed'}, sessions[2]]})
+        with patch('rookery.conversations.PAGE_SIZE', 1):
+            page = _thread_page(self.hub, b'')
+            group, = page['threads']
+            self.assertEqual(group['id'], first)
+            self.assertEqual(group['count'], 3)
+            self.assertEqual((group['unread'], group['open_asks']), (2, 2))
+            self.assertEqual((group['status'], group['preview']), ('acknowledged', 'Incoming information'))
+            self.assertEqual(group['recipient']['name'], 'Renamed')
+            older = _thread_page(self.hub, f"before={page['next_before']}".encode())
+            self.assertEqual([row['id'] for row in older['threads']], [other])
+            self.assertIsNone(older['next_before'])
+        matched = _thread_page(self.hub, b'q=first+independent&open_asks=1&status=acknowledged')
+        self.assertEqual(matched['threads'], [group])
+        for deep_link in (first, second, third):
+            transcript = _transcript(self.hub, deep_link)['messages']
+            self.assertEqual([message['id'] for message in transcript], [first, second, third])
+            self.assertEqual([message['conversation'] for message in transcript], [first, second, third])
+            self.assertEqual([message['kind'] for message in transcript], ['ask', 'ask', 'inform'])
+
     def test_thread_counts_follow_delivery_and_unicode_search_respects_retention(self):
         sender_id, recipient_id = str(uuid.uuid4()), str(uuid.uuid4())
         sender, recipient = 'server/codex:' + sender_id, 'server/claude:' + recipient_id
@@ -174,26 +220,30 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
             query = urlencode(filters).encode('ascii')
             return {t['id']: t for t in _thread_page(self.hub, query)['threads']}
 
+        pair_id = None
+        open_asks = 0
         for outcome in ('submitted', 'failed', 'uncertain', 'expired'):
             with self.subTest(outcome=outcome):
                 mid = str(uuid.uuid4())
                 msg = self.hub.call('server', 'send', {'actor': sender, 'to': recipient,
                     'id': mid, 'ttl': 60, 'body': 'Straße ' + outcome})
-                self.assertEqual(threads()[mid]['unread'], 1)
+                pair_id = pair_id or mid
+                self.assertEqual(threads()[pair_id]['unread'], 1)
                 if outcome == 'expired':
                     with patch('rookery.hub.time.time', return_value=msg['expires'] + 1):
                         self.hub.maintain()
                 else:
                     delivery = self.hub.call('server', 'claim', {'message_id': mid})['delivery']
-                    self.assertEqual(threads()[mid]['unread'], 1)
+                    self.assertEqual(threads()[pair_id]['unread'], 1)
                     self.hub.call('server', 'result', {'message_id': mid, 'claim_id': delivery['claim_id'],
                                                        'status': outcome})
-                thread = threads(q='STRASSE ' + outcome)[mid]
+                thread = threads(q='STRASSE ' + outcome)[pair_id]
                 self.assertEqual(thread['status'], outcome)
                 self.assertEqual(thread['unread'], 0)
-                self.assertEqual(thread['open_asks'], int(outcome in ('submitted', 'uncertain')))
-                self.assertIn(mid, threads(agent='ärende'))
-                self.assertIn(mid, threads(q='ärende'))
+                open_asks += int(outcome in ('submitted', 'uncertain'))
+                self.assertEqual(thread['open_asks'], open_asks)
+                self.assertIn(pair_id, threads(agent='ärende'))
+                self.assertIn(pair_id, threads(q='ärende'))
 
         with patch('rookery.conversations.time.time', return_value=msg['expires'] + MESSAGE_BODY_RETENTION + 2):
             self.assertEqual(threads(q='STRASSE'), {})

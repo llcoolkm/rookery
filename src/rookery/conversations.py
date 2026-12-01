@@ -20,6 +20,7 @@ ASSETS = {
     "/": ("index.html", b"text/html; charset=utf-8"),
     "/app.js": ("app.js", b"text/javascript; charset=utf-8"),
     "/themes/themes.js": ("themes/themes.js", b"text/javascript; charset=utf-8"),
+    "/ordering.mjs": ("ordering.mjs", b"text/javascript; charset=utf-8"),
     "/sessions.js": ("sessions.js", b"text/javascript; charset=utf-8"),
     "/style.css": ("style.css", b"text/css; charset=utf-8"),
 }
@@ -59,17 +60,23 @@ def _thread_page(hub, query):
         db.create_function("casefold", 1, lambda text: text.casefold() if text is not None else None,
                            deterministic=True)
         rows = db.execute("""
-            WITH latest AS (
-                SELECT MAX(seq) AS seq, COUNT(*) AS count,
+            WITH addressed AS (
+                SELECT seq, data, status, expires, retained, terminal_at,
+                    json_extract(data,'$.sender') AS sender, json_extract(data,'$.recipient') AS recipient
+                FROM messages
+            ), latest AS (
+                SELECT MIN(seq) AS first_seq, MAX(seq) AS seq, COUNT(*) AS count,
                     SUM(json_extract(data,'$.read_at') IS NULL
                         AND status IN ('pending','dispatching')) AS unread,
                     SUM(json_extract(data,'$.kind')='ask' AND expires>:now
                         AND status NOT IN ('replied','expired','failed','cancelled')) AS open_asks,
                     MAX(CASE WHEN :q<>'' AND retained=1 AND (terminal_at IS NULL OR terminal_at>=:cutoff)
                         THEN instr(casefold(json_extract(data,'$.body')), :q) ELSE 0 END) AS body_match
-                FROM messages GROUP BY json_extract(data,'$.conversation') HAVING MAX(seq) < :before
+                FROM addressed
+                GROUP BY min(sender,recipient), max(sender,recipient)
+                HAVING MAX(seq) < :before
             ), threads AS (
-                SELECT json_extract(m.data,'$.conversation') AS id,
+                SELECT first.id,
                     json_extract(m.data,'$.sender') AS sender,
                     json_extract(m.data,'$.recipient') AS recipient,
                     json_extract(m.data,'$.created') AS created,
@@ -77,7 +84,7 @@ def _thread_page(hub, query):
                          THEN substr(json_extract(m.data,'$.body'),1,160) END AS preview,
                     m.sender_node, m.recipient_node, m.status, latest.count, latest.unread,
                     latest.open_asks, latest.body_match, m.seq
-                FROM latest JOIN messages m USING (seq)
+                FROM latest JOIN messages m USING (seq) JOIN messages first ON first.seq=latest.first_seq
             )
             SELECT t.*, json_extract(s.data,'$.name') AS sender_name,
                 json_extract(r.data,'$.name') AS recipient_name
@@ -117,8 +124,18 @@ def _transcript(hub, thread_id):
     canonical_id(thread_id)
     cutoff = time.time() - MESSAGE_BODY_RETENTION
     with hub._tx(write=False) as db:
+        # The list uses the earliest message UUID as a permanent pair handle.
+        # Old reply-chain links also identify a message in that same pair.
+        anchor = db.execute("""
+            SELECT json_extract(data,'$.sender'), json_extract(data,'$.recipient'), sender_node, recipient_node
+            FROM messages WHERE id=?
+            """, (thread_id,)).fetchone()
+        if anchor is None:
+            return {"messages": []}
+        sender, recipient, sender_node, recipient_node = anchor
         rows = db.execute("""
             SELECT m.id, m.status, m.expires,
+                json_extract(m.data,'$.conversation') AS conversation,
                 json_extract(m.data,'$.sender') AS sender,
                 json_extract(m.data,'$.recipient') AS recipient,
                 json_extract(s.data,'$.name') AS sender_name,
@@ -126,14 +143,18 @@ def _transcript(hub, thread_id):
                 json_extract(m.data,'$.created') AS created,
                 json_extract(m.data,'$.kind') AS kind,
                 json_extract(m.data,'$.in_reply_to') AS in_reply_to,
-                CASE WHEN retained=1 AND (terminal_at IS NULL OR terminal_at>=?)
+                CASE WHEN retained=1 AND (terminal_at IS NULL OR terminal_at>=:cutoff)
                      THEN json_extract(m.data,'$.body') END AS body
             FROM messages m
             LEFT JOIN sessions s ON s.key=json_extract(m.data,'$.sender')
             LEFT JOIN sessions r ON r.key=json_extract(m.data,'$.recipient')
-            WHERE json_extract(m.data,'$.conversation')=?
+            WHERE (m.sender_node=:sender_node AND m.recipient_node=:recipient_node
+                   AND json_extract(m.data,'$.sender')=:sender AND json_extract(m.data,'$.recipient')=:recipient)
+               OR (m.sender_node=:recipient_node AND m.recipient_node=:sender_node
+                   AND json_extract(m.data,'$.sender')=:recipient AND json_extract(m.data,'$.recipient')=:sender)
             ORDER BY created,seq
-            """, (cutoff, thread_id)).fetchall()
+            """, {"cutoff": cutoff, "sender_node": sender_node, "recipient_node": recipient_node,
+                  "sender": sender, "recipient": recipient}).fetchall()
         return {"messages": [{
             "id": row["id"],
             "sender": _participant(row["sender"], row["sender_name"]),
@@ -142,6 +163,7 @@ def _transcript(hub, thread_id):
             "status": row["status"],
             "kind": row["kind"],
             "expires": row["expires"],
+            "conversation": row["conversation"],
             "in_reply_to": row["in_reply_to"],
             "body": row["body"],
         } for row in rows]}

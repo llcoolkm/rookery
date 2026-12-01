@@ -1,3 +1,5 @@
+import {byRecentChange} from "/ordering.mjs";
+
 const view = document.querySelector("#session-view");
 const showOffline = document.querySelector("#show-offline");
 const counts = document.querySelector("#node-counts");
@@ -6,11 +8,8 @@ const rows = document.querySelector("#session-rows");
 const feedback = document.querySelector("#session-feedback");
 
 const statuses = new Map([
-  ["waiting", {label: "Waiting", rank: 0}],
-  ["busy", {label: "Busy", rank: 1}],
-  ["idle", {label: "Idle", rank: 2}],
-  ["unknown", {label: "Unknown", rank: 3}],
-  ["offline", {label: "Offline", rank: 4}],
+  ["waiting", "Waiting"], ["busy", "Busy"], ["idle", "Idle"],
+  ["unknown", "Unknown"], ["offline", "Offline"],
 ]);
 const providers = new Map([["claude", "Claude"], ["codex", "Codex"], ["agy", "Antigravity"]]);
 const names = new Intl.Collator(undefined, {numeric: true});
@@ -36,14 +35,6 @@ function announce(message, error = false) {
 function currentStatus(session) {
   if (!session.online) return "offline";
   return statuses.has(session.status) ? session.status : "unknown";
-}
-
-function byPriority(left, right) {
-  return statuses.get(currentStatus(left)).rank - statuses.get(currentStatus(right)).rank ||
-    names.compare(left.node, right.node) ||
-    names.compare(left.provider, right.provider) ||
-    names.compare(left.name || left.id, right.name || right.id) ||
-    names.compare(left.id, right.id);
 }
 
 function updateElapsedTimes() {
@@ -85,7 +76,7 @@ function renderRow(session) {
   const name = label("th", session.name || session.id);
   name.scope = "row";
   name.title = session.id;
-  const status = label("span", statuses.get(current).label);
+  const status = label("span", statuses.get(current));
   status.className = "status";
   status.dataset.status = current;
   const state = document.createElement("td");
@@ -111,7 +102,7 @@ function renderRow(session) {
 }
 
 function renderTable() {
-  const visible = sessions.filter(session => session.online || showOffline.checked).sort(byPriority);
+  const visible = sessions.filter(session => session.online || showOffline.checked).sort(byRecentChange);
   const fragment = document.createDocumentFragment();
   for (const session of visible) fragment.append(renderRow(session));
   rows.replaceChildren(fragment);
