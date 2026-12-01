@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"strconv"
+	"time"
 	"unsafe"
 
 	"github.com/llcoolkm/rookery/go/platform"
@@ -18,6 +19,17 @@ var errProcess = errors.New("process identity unavailable")
 // Process pins processes using an open handle, token SID and creation FILETIME.
 // Toolhelp is used only to obtain parent PIDs, never as identity evidence.
 type Process struct{ principal, boot string }
+
+var unbiasedInterruptTime = win.NewLazySystemDLL("kernel32.dll").NewProc("QueryUnbiasedInterruptTime")
+
+func (*Process) SleepClocks() (awake, elapsed time.Duration, ok bool) {
+	var ticks uint64 // 100 ns units; excludes sleep and hibernation.
+	if unbiasedInterruptTime.Find() != nil {
+		return 0, 0, false
+	}
+	success, _, _ := unbiasedInterruptTime.Call(uintptr(unsafe.Pointer(&ticks)))
+	return time.Duration(ticks) * 100, win.DurationSinceBoot(), success != 0
+}
 
 func NewProcess() (*Process, error) {
 	token, err := win.OpenCurrentProcessToken()

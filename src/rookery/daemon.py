@@ -6,6 +6,7 @@ import fcntl
 import http.client
 import json
 import os
+import platform
 import signal
 import sqlite3
 import sys
@@ -18,7 +19,7 @@ from .client import read_config
 from .core import Error, MAX_REQUEST
 from .local_store import Store
 from .common import NoRedirect, RemoteError, atomic
-from . import polling, providers, session_details
+from . import PACKAGE_VERSION, polling, providers, session_details
 
 # Bounded directory (4096 sessions with optional metadata) plus 128 messages, including worst-case
 # JSON escaping of 16 KiB bodies and 4096-character delivery details.
@@ -47,7 +48,7 @@ class HubClient:
             data=_rpc_body(op, data or {}),
             headers={'Authorization':'Bearer '+self.config['token'],'Content-Type':'application/json'})
         try:
-            response = self.opener.open(req,timeout=35)
+            response = self.opener.open(req,timeout=2 if op == "goodbye" else 35)
         except urllib.error.HTTPError as exc:
             with exc:
                 if exc.code == 401:
@@ -154,6 +155,8 @@ class Helper:
         self.next_discovery = 0
         self.next_prune = 0
         self.directory_dirty = True
+        self.previous_clocks = None
+        self.pending_sleep = None
 
     def discover_sessions(self):
         """Combine native provider discovery with explicit polling registrations."""
@@ -247,7 +250,23 @@ class Helper:
             except RemoteError as exc:
                 self.store.complete(request['id'],{'ok':False,'error':str(exc)})
 
+    def observe_clocks(self):
+        # Linux CLOCK_BOOTTIME corroborates the wall-clock gap so an NTP
+        # correction or a slow discovery alone cannot masquerade as sleep.
+        try:
+            clocks = (time.time(), time.monotonic(), time.clock_gettime(time.CLOCK_BOOTTIME))
+        except (AttributeError, OSError):
+            self.previous_clocks = None
+            return
+        previous, self.previous_clocks = self.previous_clocks, clocks
+        if previous is not None:
+            wall, awake, elapsed = (current - old for current, old in zip(clocks, previous))
+            slept = min(wall, elapsed) - awake
+            if slept > 30:
+                self.pending_sleep = {"from": clocks[0] - slept, "to": clocks[0]}
+
     def publish(self):
+        self.observe_clocks()
         self.sessions,self.errors = self.discover()
         fields = {'provider','id','name','status','pid','delivery'}
         details = self.session_details.collect(self.sessions)
@@ -255,7 +274,10 @@ class Helper:
         # applies it rather than re-deriving provider behaviour.
         rows = [{**{k: v for k, v in s.items() if k in fields}, 'admission': providers.admission(s), **extra}
                 for s, extra in zip(self.sessions, details)]
-        payload = {'sessions': rows, 'errors': {k: 'discovery unavailable' for k in self.errors}}
+        payload = {'sessions': rows, 'errors': {k: 'discovery unavailable' for k in self.errors},
+                   'helper_version': PACKAGE_VERSION, 'platform': platform.system().lower()}
+        if self.pending_sleep:
+            payload['slept'] = self.pending_sleep
         # Keep ordinary discovery working if a large snapshot's optional
         # details would push it over the hub's request limit.
         for field in ('cwd', 'tmux', 'waiting_for'):
@@ -264,6 +286,7 @@ class Helper:
             for row in rows:
                 row.pop(field, None)
         published = self.client.call('publish', payload)
+        self.pending_sleep = None
         if published.get('refused'):
             self.errors['hub'] = 'hub session quota reached; new sessions were not advertised'
         invalid = published.get('invalid_metadata')
@@ -463,6 +486,10 @@ class Helper:
                         print(json.dumps({'event':'connection','error':error}),file=sys.stderr,flush=True)
                     last_error = error
                     self.stop.wait(delay)
+                # Reaching here requires an orderly stop. Fatal worker exits and
+                # uncaught cycle failures leave the hub to detect a lost helper.
+                with contextlib.suppress(Error, OSError):
+                    self.client.call('goodbye', {})
             finally:
                 self.stop.set()
                 thread.join(timeout=36)

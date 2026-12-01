@@ -24,6 +24,7 @@ import unicodedata
 import uuid
 from urllib.parse import parse_qs
 
+from . import node_history
 from .core import Error, MAX_BYTES, MAX_HOPS, MAX_REQUEST, SEND_TTL
 from .common import NODE, PROVIDER, address, canonical_id, owned
 from .request_ids import CLOCK_SKEW, REQUEST_WINDOW, request_created
@@ -33,7 +34,7 @@ MESSAGE_BODY_RETENTION = 30 * 86400
 GRAPH_MESSAGES = 10000
 GRAPH_NODES = 500
 GRAPH_EDGES = 2000
-FRESH = 60
+FRESH = node_history.FRESH
 DISPATCH_TIMEOUT = 90
 TERMINAL = {"submitted", "uncertain", "failed", "acknowledged", "replied", "expired", "cancelled"}
 MUTATIONS = {"enroll", "disable", "clear-alias", "send", "reply", "ack", "read", "received", "result", "reconcile"}
@@ -155,7 +156,14 @@ def _repair_optional_publish_values(data):
                         # A null is counted and discarded by publication validation.
                         row[field] = None
         rows.append(row)
-    return {**data, "sessions": rows}
+    data = {**data, "sessions": rows}
+    for field in ("helper_version", "platform", "slept"):
+        if field in data:
+            try:
+                encoded(data[field])
+            except Error:
+                data.pop(field)
+    return data
 
 
 class Hub:
@@ -170,6 +178,7 @@ class Hub:
         self.duration_sum, self.duration_count = 0.0, 0
         self.buckets = {value: 0 for value in (.005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10, 30)}
         self._lock = None
+        self._monitoring = False
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         parent = self.path.parent.lstat()
         if (not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.getuid()
@@ -236,7 +245,9 @@ class Hub:
                     raise Error("unsupported hub database version")
                 if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                     raise Unavailable("hub database failed integrity check")
+                db.executescript(node_history.SCHEMA)
                 db.execute("BEGIN IMMEDIATE")
+                node_history.startup(db, time.time())
                 db.execute("INSERT OR IGNORE INTO metadata VALUES ('legacy_request_deadline',?)", (str(time.time() + REQUEST_WINDOW),))
                 if "selector" not in {row["name"] for row in db.execute("PRAGMA table_info(messages)")}:
                     db.execute("ALTER TABLE messages ADD COLUMN selector TEXT")
@@ -260,6 +271,7 @@ class Hub:
                     self._save(db, message)
                 db.commit()
             self._fsync_parent()
+            self._monitoring = True
         except BlockingIOError:
             self.close()
             raise Error("another hub process owns this database") from None
@@ -304,6 +316,15 @@ class Hub:
 
     def close(self):
         if self._lock is not None:
+            if self._monitoring:
+                # A crash leaves the last durable observation as the boundary.
+                # A clean shutdown can close the measured interval exactly.
+                with contextlib.suppress(Error, sqlite3.Error):
+                    with self._tx() as db:
+                        now = time.time()
+                        node_history.maintain(db, now)
+                        db.execute("UPDATE metadata SET value=? WHERE key='hub_observed'", (str(now),))
+                self._monitoring = False
             os.close(self._lock)
             self._lock = None
 
@@ -344,6 +365,7 @@ class Hub:
 
     def _maintenance(self, db, *, now=None):
         now = time.time() if now is None else now
+        node_history.maintain(db, now)
         for row in db.execute("SELECT data FROM messages WHERE status='dispatching' AND updated<=?", (now - DISPATCH_TIMEOUT,)).fetchall():
             message = json.loads(row[0])
             message.update(status="uncertain", detail="dispatch claim timed out; automatic retry is forbidden")
@@ -512,13 +534,18 @@ class Hub:
             result.append(data)
         return result
 
-    def fleet_sessions(self):
+    @staticmethod
+    def _fleet_sessions(db, now, node=None):
         fields = ("node", "provider", "id", "name", "status", "online", "status_since", *SESSION_TEXT_LIMITS)
+        where = " WHERE node=?" if node is not None else ""
+        rows = db.execute("SELECT data,live,updated FROM sessions" + where + " ORDER BY node,key",
+                          (node,) if node is not None else ())
+        return [{field: session[field] for field in fields if field in session}
+                for session in (_session_presence(row, now) for row in rows)]
+
+    def fleet_sessions(self):
         with self._tx(write=False) as db:
-            rows = db.execute("SELECT data,live,updated FROM sessions ORDER BY node,key")
-            now = time.time()
-            return [{field: session[field] for field in fields if field in session}
-                    for session in (_session_presence(row, now) for row in rows)]
+            return self._fleet_sessions(db, time.time())
 
     def call(self, node, op, data=None):
         if not isinstance(node, str) or not NODE.fullmatch(node) or not isinstance(op, str):
@@ -601,6 +628,11 @@ class Hub:
 
     def _call(self, db, node, op, data):
         now = time.time()
+        if op == "goodbye":
+            node_history.goodbye(db, node, now)
+            if db.execute("UPDATE sessions SET live=0 WHERE node=? AND live=1", (node,)).rowcount:
+                self._emit(db, ("*",), "directory", {"changed": True})
+            return {"stopped": True}
         if op == "publish":
             sessions = data["sessions"]
             if not isinstance(sessions, list) or len(sessions) > 128:
@@ -673,6 +705,7 @@ class Hub:
             clean = accepted
             was_offline = heartbeat is None or not 0 <= now - heartbeat[0] <= FRESH
             db.execute("INSERT INTO nodes VALUES (?,?) ON CONFLICT(node) DO UPDATE SET updated=excluded.updated", (node, now))
+            node_history.heartbeat(db, node, heartbeat[0] if heartbeat else None, now, data)
             previous = {row["key"]: (row["data"], row["live"]) for row in db.execute("SELECT key,data,live FROM sessions WHERE node=?", (node,))}
             db.execute("UPDATE sessions SET live=0 WHERE node=?", (node,))
             changed = was_offline
@@ -963,7 +996,9 @@ class Hub:
 
     def maintain(self):
         with self._tx() as db:
-            self._maintenance(db)
+            now = time.time()
+            self._maintenance(db, now=now)
+            node_history.prune(db, now)
             self._capacity(db, 0, reserve=False)
 
     def checkpoint(self):

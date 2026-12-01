@@ -490,6 +490,40 @@ class HelperTests(unittest.TestCase):
         self.assertTrue(status['connected'])
         self.assertIsNone(status['error'])
 
+    def test_heartbeat_preserves_sleep_until_success_and_ignores_clock_step(self):
+        from rookery import PACKAGE_VERSION
+
+        self.helper.discover = lambda: ([], {})
+        self.hub.call = Mock(side_effect=[{}, {}, Error('unavailable'), {}, {}])
+        def publish(wall, awake, elapsed):
+            with patch('rookery.daemon.time.time', return_value=wall), \
+                 patch('rookery.daemon.time.monotonic', return_value=awake), \
+                 patch('rookery.daemon.time.clock_gettime', return_value=elapsed):
+                self.helper.publish()
+            return self.hub.call.call_args.args[1]
+
+        payload = publish(1000, 60, 60)
+        self.assertEqual(payload['helper_version'], PACKAGE_VERSION)
+        self.assertEqual(payload['platform'], 'linux')
+        self.assertNotIn('slept', publish(2000, 75, 75))  # wall clock jumped
+        with self.assertRaises(Error):
+            publish(5600, 90, 3675)
+        self.assertEqual(publish(5610, 100, 3685)['slept'], {'from': 2015, 'to': 5600})
+        self.assertNotIn('slept', publish(5625, 115, 3700))
+
+    def test_clean_stop_sends_goodbye_and_crash_leaves_no_goodbye(self):
+        with patch.object(self.helper, 'sync_loop', side_effect=self.helper.stop.wait), \
+             patch.object(self.helper, 'cycle', side_effect=RuntimeError('unexpected worker failure')):
+            with self.assertRaisesRegex(RuntimeError, 'unexpected worker failure'):
+                self.helper.run()
+        self.assertNotIn('goodbye', [op for op, data in self.hub.calls])
+        self.helper.stop.clear()
+        with patch.object(self.helper, 'sync_loop', side_effect=self.helper.stop.wait), \
+             patch.object(self.helper, 'cycle', side_effect=self.helper.stop.set), \
+             patch.object(self.hub, 'call', side_effect=Error('unknown operation')) as older_hub:
+            self.assertEqual(self.helper.run(), {'stopped': True})
+            older_hub.assert_called_once_with('goodbye', {})
+
     def test_dead_worker_records_health_and_exits_process(self):
         script = """
 import sys

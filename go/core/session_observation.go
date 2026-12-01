@@ -3,7 +3,9 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"runtime"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/llcoolkm/rookery/go/platform"
@@ -54,10 +56,49 @@ func sessionText(value string, maxBytes int) string {
 	return value
 }
 
+type heartbeatClocks struct {
+	wall           time.Time
+	awake, elapsed time.Duration
+}
+
+type sleepInterval struct {
+	From float64 `json:"from"`
+	To   float64 `json:"to"`
+}
+
+func (h *Helper) observeClocks(wall time.Time) {
+	clock, ok := h.Process.(interface {
+		SleepClocks() (time.Duration, time.Duration, bool)
+	})
+	if !ok {
+		return
+	}
+	awake, elapsed, ok := clock.SleepClocks()
+	previous := h.previousClocks
+	if !ok {
+		h.previousClocks = heartbeatClocks{}
+		return
+	}
+	// Strip Go's embedded monotonic reading before comparing wall times.
+	wall = wall.Round(0)
+	h.previousClocks = heartbeatClocks{wall, awake, elapsed}
+	if previous.wall.IsZero() {
+		return
+	}
+	asleep := min(wall.Sub(previous.wall), elapsed-previous.elapsed) - (awake - previous.awake)
+	if asleep > 30*time.Second {
+		end := float64(wall.UnixNano()) / 1e9
+		h.pendingSleep = &sleepInterval{From: end - asleep.Seconds(), To: end}
+	}
+}
+
 // Drop optional fields only when their exact HTTP encoding would push an
 // otherwise working publication over the request size limit.
-func sessionPublishRequest(rows []map[string]any, errs map[string]string) (RPCRequest, error) {
-	payload := map[string]any{"sessions": rows, "errors": errs}
+func sessionPublishRequest(rows []map[string]any, errs map[string]string, slept *sleepInterval) (RPCRequest, error) {
+	payload := map[string]any{"sessions": rows, "errors": errs, "helper_version": Version, "platform": runtime.GOOS}
+	if slept != nil {
+		payload["slept"] = slept
+	}
 	optional := [...]string{"cwd", "tmux", "waiting_for"}
 	for i := 0; ; i++ {
 		data, err := json.Marshal(payload)

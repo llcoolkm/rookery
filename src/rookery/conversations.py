@@ -8,6 +8,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs
 
+from . import nest_view
 from .common import NODE, address, canonical_id
 from .core import Error
 from .hub import MESSAGE_BODY_RETENTION, TERMINAL, Unavailable, _session_presence, authenticate_hash_file, display_session_name, encoded
@@ -22,6 +23,7 @@ ASSETS = {
     "/app.js": ("app.js", b"text/javascript; charset=utf-8"),
     "/themes/themes.js": ("themes/themes.js", b"text/javascript; charset=utf-8"),
     "/ordering.mjs": ("ordering.mjs", b"text/javascript; charset=utf-8"),
+    "/nests.mjs": ("nests.mjs", b"text/javascript; charset=utf-8"),
     "/profile.mjs": ("profile.mjs", b"text/javascript; charset=utf-8"),
     "/routing.mjs": ("routing.mjs", b"text/javascript; charset=utf-8"),
     "/portraits.mjs": ("portraits.mjs", b"text/javascript; charset=utf-8"),
@@ -381,7 +383,15 @@ def create_conversations_app(hub, password_hashes, hosts=()):
             elif path == "/api/conversations":
                 await respond(200, await asyncio.to_thread(_thread_page, hub, scope.get("query_string", b"")))
             elif path == "/sessions":
-                await respond(200, {"sessions": await asyncio.to_thread(hub.fleet_sessions)})
+                await respond(200, await asyncio.to_thread(nest_view.sessions, hub))
+            elif path == "/api/nests":
+                await respond(200, await asyncio.to_thread(nest_view.overview, hub))
+            elif path.startswith("/api/nests/"):
+                nest = await asyncio.to_thread(nest_view.detail, hub, path.removeprefix("/api/nests/"))
+                if nest is None:
+                    await respond(404, {"error": "nest not found"})
+                else:
+                    await respond(200, nest)
             elif path.startswith("/api/sessions/"):
                 profile = await asyncio.to_thread(_session_profile, hub, path.removeprefix("/api/sessions/"))
                 if profile is None:

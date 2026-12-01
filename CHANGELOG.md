@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.7
+
+- The Nests dashboard shows each helper’s heartbeat, version, platform, rooks
+  and message activity, including connected helpers with no open sessions.
+- Nest profiles show 7- and 30-day uptime and a 30-day outage timeline.
+  Updated helpers report clean shutdowns and detected sleep separately.
+
 ## 0.4.6
 
 - The dashboard tabs are Caws and Rooks. Open a session profile by clicking

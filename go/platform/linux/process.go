@@ -13,11 +13,20 @@ import (
 	"time"
 
 	"github.com/llcoolkm/rookery/go/platform"
+	"golang.org/x/sys/unix"
 )
 
 type processes struct {
 	tmuxMu         sync.Mutex
 	tmuxRetryAfter time.Time
+}
+
+func (*processes) SleepClocks() (awake, elapsed time.Duration, ok bool) {
+	var mono, boot unix.Timespec
+	if unix.ClockGettime(unix.CLOCK_MONOTONIC, &mono) != nil || unix.ClockGettime(unix.CLOCK_BOOTTIME, &boot) != nil {
+		return 0, 0, false
+	}
+	return time.Duration(mono.Nano()), time.Duration(boot.Nano()), true
 }
 
 func processStat(pid int) ([]string, error) {

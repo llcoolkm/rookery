@@ -249,7 +249,7 @@ func runPlatform(ctx context.Context, args []string) (any, error) {
 		if busy == nil {
 			busy = []string{"claude"}
 		}
-		daemon := core.Helper{Process: h.Process, Store: store, Hub: hub, Node: config.Node, Native: registry.NativeHooks(), BusyDelivery: busy,
+		daemon := core.Helper{Process: h.Process, Service: h.Service, Store: store, Hub: hub, Node: config.Node, Native: registry.NativeHooks(), BusyDelivery: busy,
 			AutoEnroll: func(ctx context.Context) bool {
 				var live core.Config
 				if readJSON(ctx, h, root, "config.json", &live) != nil {

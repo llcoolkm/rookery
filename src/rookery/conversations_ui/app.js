@@ -2,6 +2,7 @@ import {dashboardRoute} from "/routing.mjs";
 import {hasPortraitRoster, namedPortrait, nameOf, portrait, providerOf, providers, sessionPerson, setPortraitTheme, themeBase, updatePortraits} from "/portraits.mjs";
 import {byRecentChange, orderedPair} from "/ordering.mjs";
 import {refreshSessions, showSessions} from "/sessions.js";
+import {showNests, refreshNests} from "/nests.mjs";
 import {hideProfile, showProfile} from "/profile.mjs";
 
 const $ = selector => document.querySelector(selector);
@@ -446,6 +447,7 @@ search.addEventListener("input", () => {
 $("#refresh").addEventListener("click", () => {
   const route = dashboardRoute(location.hash);
   if (route.view === "missing") return;
+  if (route.view === "nests" || route.view === "nest") { refreshNests(); return; }
   if (route.view === "profile") { showProfile(route.key); loadRail(true); }
   else if (workspace.hidden) refreshSessions();
   else {
@@ -474,13 +476,15 @@ function showPage(event) {
   }
   search.closest(".search")?.toggleAttribute("hidden", workspace.hidden);
   const isProfile = route.view === "profile";
-  $("#dashboard-title").textContent = {conversations:"Caws", sessions:"Rooks", profile:"Rook", missing:"Not found"}[route.view];
+  const isNest = route.view === "nest" || route.view === "nests";
+  $("#dashboard-title").textContent = {conversations:"Caws", sessions:"Rooks", profile:"Rook", nests:"Nests", nest:route.node, missing:"Not found"}[route.view];
   document.title = $("#dashboard-title").textContent + " · Rookery";
-  for (const [link, current] of [["#sessions-link", isSessions || isProfile], ["#conversations-link", !workspace.hidden]]) {
+  for (const [link, current] of [["#sessions-link", isSessions || isProfile], ["#conversations-link", !workspace.hidden], ["#nests-link", isNest]]) {
     if (current) $(link).setAttribute("aria-current", "page");
     else $(link).removeAttribute("aria-current");
   }
   showSessions(isSessions);
+  showNests(isNest, route.node);
   if (workspace.hidden) {
     window.clearInterval(railTimer);
     railTimer = null;
@@ -494,12 +498,16 @@ function showPage(event) {
     const from = $("#profile-back");
     from.href = previous || "#conversations";
     const backView = dashboardRoute(previous).view;
-    from.textContent = backView === "sessions" ? "← Back to rooks" : backView === "profile" ? "← Back to rook" : "← Back to Caws";
+    from.textContent = backView === "sessions" ? "← Back to rooks" : backView === "profile" ? "← Back to rook" : backView === "nest" ? "← Back to nest" : "← Back to Caws";
     if (!hasPortraitRoster()) loadRail();
     showProfile(route.key, true);
     return;
   }
   hideProfile();
+  if (isNest) {
+    if (route.node && !hasPortraitRoster()) loadRail();
+    return;
+  }
   if (workspace.hidden) { railRequest?.abort(); railRequest = null; }
   else {
     if (!railTimer) {

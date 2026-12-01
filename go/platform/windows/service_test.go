@@ -173,3 +173,40 @@ func TestCreatedTaskVerificationRollback(t *testing.T) {
 		}
 	}
 }
+
+// Exercise the owner-authenticated pipe and Scheduled Task XML/state checks
+// without registering a task or signalling another process.
+func TestScheduledTaskRequestsGracefulStop(t *testing.T) {
+	if runtime.GOARCH != "amd64" {
+		t.Skip("Task Scheduler COM backend supports amd64 only")
+	}
+	h, err := New(filepath.Join(t.TempDir(), "state with spaces"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := h.Service.(*service)
+	daemonCtx, closeWatcher, err := s.DaemonContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeWatcher()
+	root, _ := h.Paths.StateDir()
+	doc := `<?xml version="1.0" encoding="UTF-16"?><Task><Actions><Exec><Arguments>` + xmlText("--state-dir "+syscall.EscapeArg(root)+" daemon") + `</Arguments></Exec></Actions></Task>`
+	value, _, err := bstr(doc) // get_Xml transfers ownership to requestTaskStop.
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := new([32]uintptr)
+	table[20] = syscall.NewCallback(func(_, out uintptr) uintptr { *(*uintptr)(unsafe.Pointer(out)) = value; return 0 })
+	table[9] = syscall.NewCallback(func(_, out uintptr) uintptr {
+		state := uint32(4)
+		if daemonCtx.Err() != nil {
+			state = 3
+		}
+		*(*uint32)(unsafe.Pointer(out)) = state
+		return 0
+	})
+	if !s.requestTaskStop(t.Context(), &comObject{table}) || daemonCtx.Err() == nil {
+		t.Fatal("scheduled stop did not cancel daemon")
+	}
+}

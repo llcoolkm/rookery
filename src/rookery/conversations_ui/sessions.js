@@ -1,3 +1,5 @@
+import {nestChipState} from "/nests.mjs";
+import {nestLink} from "/routing.mjs";
 import {namedPortrait, sessionPerson, updatePortraits} from "/portraits.mjs";
 import {nestView} from "/ordering.mjs";
 
@@ -19,6 +21,7 @@ const names = new Intl.Collator(undefined, {numeric: true});
 const dateTime = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "short"});
 
 let sessions = [];
+let helpers;
 let signature = null;
 let request;
 let poller;
@@ -57,14 +60,23 @@ function updateElapsedTimes() {
 function renderCounts(nodes) {
   const focused = counts.contains(document.activeElement) ? document.activeElement.dataset.node : null;
   const items = [];
-  for (const [node, count] of [...nodes].sort(([left], [right]) => names.compare(left, right))) {
+  const keys = helpers ? [...helpers.keys()] : [...nodes.keys()];
+  for (const node of keys.sort(names.compare)) {
+    const count = nodes.get(node) || {online:0, total:0};
+    const health = nestChipState(helpers?.get(node), count);
     const item = document.createElement("li");
     const button = document.createElement("button");
     button.type = "button";
     button.className = "chip";
     button.dataset.node = node;
+    button.dataset.online = count.online;
+    button.dataset.total = count.total;
     button.setAttribute("aria-pressed", selectedNests.has(node));
-    button.append(label("strong", node), label("span", count.online + "/" + count.total + " online"));
+    button.dataset.helper = health.state;
+    const dot = label("span", "");
+    dot.className = "helper-dot";
+    dot.setAttribute("aria-hidden", "true");
+    button.append(dot, label("strong", node), label("span", health.text));
     item.append(button);
     items.push(item);
   }
@@ -102,7 +114,9 @@ function renderRow(session) {
   const cwd = label("td", session.cwd || "—");
   tmux.className = "session-path";
   cwd.className = "session-path";
-  row.append(label("td", session.node), label("td", providers.get(session.provider) || session.provider),
+  const nodeCell = document.createElement("td");
+  nodeCell.append(nestLink(session.node));
+  row.append(nodeCell, label("td", providers.get(session.provider) || session.provider),
     name, state, label("td", current === "waiting" && session.waiting_for ? session.waiting_for : "—"), elapsed, tmux, cwd);
   return row;
 }
@@ -147,11 +161,19 @@ export async function refreshSessions(force = false) {
     const data = await response.json();
     if (pending.signal.aborted) return;
     if (!Array.isArray(data.sessions)) throw new Error("Invalid sessions response");
-    const nextSignature = JSON.stringify(data.sessions);
+    const nextSignature = JSON.stringify([data.sessions, data.nodes]);
     if (force || signature !== nextSignature) {
       sessions = data.sessions;
+      helpers = Array.isArray(data.nodes) ? new Map(data.nodes.map(helper => [helper.node, helper])) : null;
+      if (helpers) for (const node of selectedNests) if (!helpers.has(node)) selectedNests.delete(node);
       renderTable(sessions);
       signature = nextSignature;
+    } else {
+      for (const button of counts.querySelectorAll('button[data-helper="down"]')) {
+        const node = button.dataset.node;
+        const text = nestChipState(helpers.get(node), {online:Number(button.dataset.online), total:Number(button.dataset.total)}).text;
+        if (button.lastElementChild.textContent !== text) button.lastElementChild.textContent = text;
+      }
     }
     refreshFailed = false;
     renderFeedback();

@@ -13,9 +13,11 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/llcoolkm/rookery/go/platform"
@@ -301,6 +303,101 @@ func (s *service) Status(ctx context.Context) (platform.ServiceStatus, error) {
 }
 func (s *service) Start(ctx context.Context) error { return s.action(ctx, true) }
 func (s *service) Stop(ctx context.Context) error  { return s.action(ctx, false) }
+
+// A Scheduled Task stop can terminate a console process without a signal.
+// Give the daemon a chance to finish using the state-scoped, owner-authenticated
+// pipe used by both ends of this handshake.
+func (s *service) DaemonContext(parent context.Context) (context.Context, context.CancelFunc, error) {
+	endpoint, err := s.paths.Endpoint("service-stop")
+	if err != nil {
+		return nil, nil, err
+	}
+	defer s.paths.Revoke(endpoint)
+	listener, err := (&ipc{s.paths}).Listen(parent, endpoint)
+	if err != nil {
+		return nil, nil, err
+	}
+	ctx, cancel := context.WithCancel(parent)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for ctx.Err() == nil {
+			conn, err := listener.Accept(ctx)
+			if err != nil {
+				return
+			}
+			conn.SetDeadline(time.Now().Add(2 * time.Second))
+			var marker [1]byte
+			_, err = io.ReadFull(conn, marker[:])
+			if err == nil && marker[0] == 'S' {
+				cancel()
+				_, _ = conn.Write([]byte{'Y'})
+			}
+			conn.Close()
+		}
+	}()
+	return ctx, func() { cancel(); listener.Close(); <-done }, nil
+}
+
+// Only signal the daemon whose state directory is configured in this task.
+func (s *service) requestTaskStop(ctx context.Context, task *comObject) bool {
+	var raw *uint16
+	if _, err := callCOM(task, 20, uintptr(unsafe.Pointer(&raw))); err != nil || raw == nil {
+		return false
+	}
+	defer oleaut32.NewProc("SysFreeString").Call(uintptr(unsafe.Pointer(raw)))
+	var spec struct {
+		Arguments string `xml:"Actions>Exec>Arguments"`
+	}
+	// COM returned a BSTR. UTF16PtrToString has already decoded even an
+	// XML document that declares itself UTF-16.
+	decoder := xml.NewDecoder(strings.NewReader(win.UTF16PtrToString(raw)))
+	decoder.CharsetReader = func(charset string, r io.Reader) (io.Reader, error) {
+		if strings.EqualFold(charset, "utf-16") {
+			return r, nil
+		}
+		return nil, errTask
+	}
+	if decoder.Decode(&spec) != nil ||
+		spec.Arguments != "--state-dir "+syscall.EscapeArg(s.paths.state)+" daemon" {
+		return false
+	}
+	var state uint32
+	if _, err := callCOM(task, 9, uintptr(unsafe.Pointer(&state))); err != nil || state != 4 {
+		return false
+	}
+	endpoint, err := s.paths.Endpoint("service-stop")
+	if err != nil {
+		return false
+	}
+	defer s.paths.Revoke(endpoint)
+	conn, err := (&ipc{s.paths}).Dial(ctx, endpoint)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err = conn.Write([]byte{'S'}); err != nil {
+		return false
+	}
+	var ack [1]byte
+	if _, err = io.ReadFull(conn, ack[:]); err != nil || ack[0] != 'Y' {
+		return false
+	}
+	// A stopped process returns success to Task Scheduler and avoids restart-on-failure.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && ctx.Err() == nil {
+		if _, err = callCOM(task, 9, uintptr(unsafe.Pointer(&state))); err != nil {
+			break
+		}
+		if state != 4 {
+			return true
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return false
+}
+
 func (s *service) action(ctx context.Context, start bool) error {
 	return scheduler(ctx, func(folder *comObject) error {
 		name, free, err := bstr(TaskName)
@@ -317,6 +414,9 @@ func (s *service) action(ctx context.Context, start bool) error {
 			return err
 		}
 		if !start {
+			if s.requestTaskStop(ctx, task) {
+				return nil
+			}
 			_, err = callCOM(task, 23, 0)
 			return err
 		}

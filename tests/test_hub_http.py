@@ -567,12 +567,63 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(status, 200)
             self.assertEqual(self.response_headers[b'cross-origin-resource-policy'], b'same-origin')
             self.assertEqual(self.response_headers[b'cross-origin-opener-policy'], b'same-origin')
-        self.assertEqual(json.loads(body), {'sessions': [
+        payload = json.loads(body)
+        self.assertEqual({row['node'] for row in payload['nodes']}, {'server', 'server02'})
+        self.assertEqual(payload['sessions'], [
             {'node': 'server', 'id': claude, 'provider': 'claude', 'name': claude, 'status': 'waiting', 'online': True,
              'waiting_for': 'permission', 'tmux': 'work:2', 'cwd': '/home/km/project', 'status_since': stamp},
             {'node': 'server02', 'id': codex, 'provider': 'codex', 'name': codex, 'status': 'unknown', 'online': False,
              'status_since': offline_stamp},
-        ]})
+        ])
+
+    async def test_nest_endpoints_count_retained_messages_and_require_viewer(self):
+        hashes = self.root / 'viewer.json'
+        hashes.write_text(json.dumps({'viewer': hashlib.sha256(self.token.encode()).hexdigest()}))
+        hashes.chmod(0o600)
+        app = create_conversations_app(self.hub, hashes)
+        host = (b'host', b'localhost')
+        auth = (b'authorization', b'Basic ' + base64.b64encode(f'viewer:{self.token}'.encode()))
+
+        async def get(path, *headers):
+            status, body = await self.request(app=app, path=path, method='GET', auth=False,
+                                              extra_headers=(host, *headers))
+            return status, json.loads(body)
+
+        for path in ('/api/nests', '/api/nests/server'):
+            self.assertEqual((await get(path))[0], 401)
+            self.assertEqual((await get(path, auth, (b'sec-fetch-site', b'cross-site')))[0], 403)
+        self.assertEqual((await get('/api/nests/never-seen', auth))[0], 404)
+        self.assertEqual((await get('/api/nests/invalid/node', auth))[0], 400)
+        actor, peer, _ = self._profile_sessions()
+        sid = str(uuid.uuid4())
+        remote = 'remote/codex:' + sid
+        self.hub.call('remote', 'publish', {'sessions': [{'provider': 'codex', 'id': sid, 'status': 'idle'}]})
+        self.hub.call('remote', 'enroll', {'target': remote})
+        self.hub.call('empty', 'publish', {'sessions': [], 'helper_version': '1.2.3', 'platform': 'linux'})
+        for sender, recipient in ((actor, peer), (actor, remote), (remote, actor)):
+            self.hub.call(sender.partition('/')[0], 'send',
+                          {'actor': sender, 'to': recipient, 'id': str(uuid.uuid4()), 'body': 'private content'})
+        status, overview = await get('/api/nests', auth)
+        self.assertEqual(status, 200)
+        nodes = {row['node']: row for row in overview['nodes']}
+        self.assertEqual({node: row['caws_7d'] for node, row in nodes.items()}, {'server': 3, 'remote': 2, 'empty': 0})
+        self.assertTrue(nodes['empty']['connected'])
+        self.assertEqual(nodes['empty']['online_rooks'], 0)
+        self.assertEqual(nodes['empty']['helper_version'], '1.2.3')
+        self.assertEqual(nodes['empty']['platform'], 'linux')
+        status, detail = await get('/api/nests/server', auth)
+        self.assertEqual(status, 200)
+        self.assertEqual((detail['sent'], detail['received']), (2, 2))
+        self.assertEqual(len(detail['rooks']), 3)
+        self.assertEqual(len(detail['activity']), 30)
+        self.assertEqual(sum(row['sent'] for row in detail['activity']), 2)
+        self.assertEqual(sum(row['received'] for row in detail['activity']), 2)
+        self.assertEqual(detail['partners'], [{'node': 'remote', 'sent': 1, 'received': 1, 'count': 2, 'available': True}])
+        self.assertNotIn('private content', json.dumps(detail))
+        with self.hub._tx() as db:
+            db.execute("DELETE FROM nodes WHERE node='remote'")
+        self.assertEqual((await get('/api/nests/remote', auth))[0], 404)
+        self.assertFalse((await get('/api/nests/server', auth))[1]['partners'][0]['available'])
 
     async def test_publish_with_skewed_helper_timestamp_keeps_presence_and_delivery(self):
         stamp = time.time()

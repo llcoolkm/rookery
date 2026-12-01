@@ -3,8 +3,11 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/llcoolkm/rookery/go/platform"
 )
@@ -26,11 +29,14 @@ func (*panesProcess) Ancestors(_ context.Context, ref platform.ProcessRef) ([]pl
 	return []platform.ProcessRef{ref, {PID: 1}}, nil
 }
 
-type publishRecorder struct{ req RPCRequest }
+type publishRecorder struct {
+	req RPCRequest
+	err error
+}
 
 func (h *publishRecorder) Call(_ context.Context, req RPCRequest) (json.RawMessage, error) {
 	h.req = req
-	return json.RawMessage(`{}`), nil
+	return json.RawMessage(`{}`), h.err
 }
 
 func TestPublishSessionMetadataMapsTmuxAncestors(t *testing.T) {
@@ -81,7 +87,7 @@ func TestSessionPublishRequestSizesEncodedOptionalMetadata(t *testing.T) {
 				// The wire encoder expands angle brackets to six bytes each.
 				rows[i] = map[string]any{"name": strings.Repeat("<", 256), "cwd": strings.Repeat("<", 512), "tmux": tc.tmux, "waiting_for": tc.reason}
 			}
-			request, err := sessionPublishRequest(rows, nil)
+			request, err := sessionPublishRequest(rows, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -114,5 +120,51 @@ func TestPublishKeepsLatestLocalSessionsWhenOverLimit(t *testing.T) {
 	}
 	if len(h.Sessions) != 129 || h.Sessions[0].ID != "new" || h.ProviderErrors["claude"] == "" {
 		t.Fatal("oversized discovery left local discovery state stale")
+	}
+}
+
+type syntheticClocks struct {
+	platform.Process
+	awake, elapsed time.Duration
+}
+
+func (c syntheticClocks) SleepClocks() (time.Duration, time.Duration, bool) {
+	return c.awake, c.elapsed, true
+}
+
+func TestHeartbeatSleepSurvivesPublishRetry(t *testing.T) {
+	recorder := new(publishRecorder)
+	clock := &syntheticClocks{awake: time.Hour, elapsed: time.Hour}
+	h := Helper{Hub: recorder, Process: clock}
+	start := time.Now()
+	h.observeClocks(start.Add(-2 * time.Hour))
+	// Wall clock jumped; both kernel clocks advanced by the same amount.
+	clock.awake += time.Minute
+	clock.elapsed += time.Minute
+	h.observeClocks(start.Add(-time.Hour))
+	if h.pendingSleep != nil {
+		t.Fatal("wall correction reported as sleep")
+	}
+	clock.awake += 10 * time.Second
+	clock.elapsed += time.Hour
+	recorder.err = errors.New("network offline")
+	if h.Publish(t.Context()) == nil {
+		t.Fatal("expected failed heartbeat")
+	}
+	saved := h.pendingSleep
+	if saved == nil || saved.To-saved.From < 3589 || saved.To-saved.From > 3591 {
+		t.Fatalf("sleep interval: %#v", saved)
+	}
+	recorder.err = nil
+	if err := h.Publish(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Version  string `json:"helper_version"`
+		Platform string
+		Slept    sleepInterval
+	}
+	if err := json.Unmarshal(recorder.req.Data, &payload); err != nil || payload.Version != Version || payload.Platform != runtime.GOOS || payload.Slept != *saved || h.pendingSleep != nil {
+		t.Fatalf("replayed heartbeat: %s (%v)", recorder.req.Data, err)
 	}
 }

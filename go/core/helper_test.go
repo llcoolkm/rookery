@@ -368,7 +368,7 @@ func TestHelperBackgroundLongPollDoesNotBlockRequestsOrRelist(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 750*time.Millisecond)
 	defer cancel()
 	var mu sync.Mutex
-	lists, requests, syncs := 0, 0, 0
+	lists, requests, syncs, stops := 0, 0, 0, 0
 	client := core.Client{Store: s}
 	if _, err := client.Request(ctx, "ack", map[string]any{"message_id": messageID}, 0); err != nil {
 		t.Fatal(err)
@@ -396,6 +396,12 @@ func TestHelperBackgroundLongPollDoesNotBlockRequestsOrRelist(t *testing.T) {
 			requests++
 			mu.Unlock()
 			return json.RawMessage(`{}`), nil
+		case "goodbye":
+			stops++
+			if _, ok := ctx.Deadline(); !ok || ctx.Err() != nil {
+				t.Error("goodbye needs fresh bounded context")
+			}
+			return nil, &core.RemoteError{Text: "unknown operation"} // older hub
 		case "publish":
 			return json.RawMessage(`{}`), nil
 		default:
@@ -408,7 +414,7 @@ func TestHelperBackgroundLongPollDoesNotBlockRequestsOrRelist(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if lists != 1 || requests != 1 || syncs != 1 {
+	if lists != 1 || requests != 1 || syncs != 1 || stops != 1 {
 		t.Fatal("idle helper relisted or long poll blocked command upload", lists, requests, syncs)
 	}
 }

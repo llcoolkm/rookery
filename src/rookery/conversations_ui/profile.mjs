@@ -1,3 +1,4 @@
+import {nestLink} from "./routing.mjs";
 import {namedPortrait, nameOf, portrait, providerOf, updatePortraits} from "./portraits.mjs";
 
 const date = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "short"});
@@ -45,7 +46,9 @@ function identity(data) {
   const title = el("h2", nameOf(s));
   title.id = "profile-title";
   title.tabIndex = -1;
-  titles.append(el("p", [providerOf(s), s.host].join(" · "), "profile-byline"), title);
+  const byline = el("p", undefined, "profile-byline");
+  byline.append(el("span", providerOf(s) + " · "), nestLink(s.host));
+  titles.append(byline, title);
   const presence = el("span", s.online ? "Online · " + s.status : "Offline", "profile-presence");
   presence.dataset.status = s.online ? s.status : "offline";
   titles.append(presence);
@@ -120,14 +123,14 @@ function svg(tag, attrs, text) {
   return node;
 }
 
-function activity(days) {
-  const card = section("Daily activity", "profile-activity");
+export function activity(days, id = "profile-activity") {
+  const card = section("Daily activity", id);
   if (!days.length) { card.append(el("p", "No caws recorded.")); return card; }
   const legend = el("div", undefined, "activity-legend");
   legend.append(el("span", "Sent", "sent"), el("span", "Received", "received"));
-  const chart = svg("svg", {viewBox:"0 0 640 114", role:"img", "aria-labelledby":"activity-title activity-description"});
-  chart.append(svg("title", {id:"activity-title"}, "Sent and received messages per day"),
-    svg("desc", {id:"activity-description"}, "UTC days from " + days[0].day + " through " + days.at(-1).day));
+  const chart = svg("svg", {viewBox:"0 0 640 114", role:"img", "aria-labelledby":id + "-title " + id + "-description"});
+  chart.append(svg("title", {id:id + "-title"}, "Sent and received messages per day"),
+    svg("desc", {id:id + "-description"}, "UTC days from " + days[0].day + " through " + days.at(-1).day));
   const peak = Math.max(1, ...days.map(day => day.sent + day.received));
   const width = 640 / days.length;
   for (const [i, day] of days.entries()) {
