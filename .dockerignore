@@ -10,3 +10,4 @@ bin
 deploy
 *.md
 !README.md
+!src/rookery/conversations_ui/calls/CREDITS.md

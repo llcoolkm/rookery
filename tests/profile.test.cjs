@@ -23,18 +23,19 @@ test("dashboard routes recognize full keys, pair links and malformed hashes", as
 
 test("profile renders offline facts and directional outcomes; unknown keys show not found", async t => {
   global.window = global;
-  const {showProfile} = await import("../src/rookery/conversations_ui/profile.mjs");
+  const {showProfile, hideProfile} = await import("../src/rookery/conversations_ui/profile.mjs");
 
   function element(tag = "") {
     return {
-      tag, children:[], dataset:{},
+      tag, children:[], dataset:{}, events:{}, classList:{toggle() {}},
+      querySelector(selector) { return this.children.find(n => n.className === selector.slice(1)); },
       append(...nodes) { this.children.push(...nodes); },
       replaceChildren(...nodes) { this.children = nodes; },
       createTHead() { const n = element("thead"); this.append(n); return n; },
       createTBody() { const n = element("tbody"); this.append(n); return n; },
       insertRow() { const n = element("tr"); this.append(n); return n; },
       setAttribute(key, value) { this[key] = value; }, getAttribute(key) { return this[key]; },
-      addEventListener() {},
+      addEventListener(name, fn) { this.events[name] = fn; },
     };
   }
   const dom = Object.fromEntries(["#profile-view", "#profile-feedback", "#profile-content", "#logo"].map(id => [id, element()]));
@@ -112,6 +113,61 @@ test("profile renders offline facts and directional outcomes; unknown keys show 
   assert.ok(all(partnerProfile).some(n => n.className === "av"));
   assert.equal(conversation.href, "#/conversation/" + pairId);
   assert.deepEqual(all(partnerRow).filter(n => n.tag === "a"), [partnerProfile, conversation]);
+  const {setPortraitTheme, updatePortraits} = await import("../src/rookery/conversations_ui/portraits.mjs");
+  const {callCredits} = await import("../src/rookery/conversations_ui/calls.mjs");
+  const rendered = () => all(dom["#profile-content"]);
+  global.document.querySelectorAll = selector => selector === ".av" ? rendered().filter(n => n.className === "av") : [];
+  const audio = [];
+  global.Audio = class {
+    constructor(url) { this.url = url; this.events = {}; audio.push(this); }
+    play() { this.played = true; return Promise.resolve(); }
+    pause() { this.paused = true; }
+    addEventListener(name, fn) { this.events[name] = fn; }
+  };
+  t.after(() => { delete global.Audio; });
+  const image = rendered().find(n => n.className === "av").querySelector(".a");
+  const call = () => rendered().find(n => n.className === "species-call");
+  const button = () => call().children[0];
+  const click = () => button().events.click();
+  updatePortraits(); // Direct profile before the initial online roster.
+  assert.ok(call().hidden);
+  assert.match(image.src, /unknown.webp$/);
+  // A prior online identity that hashes to the same slot gets it first.
+  const hash = global.rookeryVariant(key, 8);
+  let i = 0;
+  while (global.rookeryVariant("first/codex:" + i, 8) !== hash) i++;
+  updatePortraits([{node:"first",provider:"codex",id:String(i),online:true}]);
+  const species = image.src.split("/").pop().split(".")[0];
+  assert.notEqual(species, global.ROOKERY_THEMES["corvids-vibrant"].variants[hash]);
+  assert.equal(button()["aria-label"], "Play " + species + " call");
+  assert.equal(call().children[1].href, callCredits[species].url);
+  assert.equal(call().children[1].textContent, "Call: " + callCredits[species].recordist + " · " + callCredits[species].license);
+  assert.equal(audio.length, 0);
+  click();
+  assert.equal(audio[0].url, "/calls/" + species + ".ogg");
+  assert.ok(audio[0].played);
+  assert.equal(button()["aria-label"], "Stop " + species + " call");
+  click();
+  assert.ok(audio[0].paused);
+  click();
+  setPortraitTheme("corvids-photo");
+  assert.ok(audio[1].paused);
+  assert.equal(button()["aria-label"], "Play " + species + " call");
+  for (const theme of ["robots","fruit","emblems","humans-tile"]) {
+    setPortraitTheme(theme);
+    assert.ok(call().hidden);
+  }
+  setPortraitTheme("corvids-vibrant");
+  click();
+  audio[2].events.ended();
+  assert.equal(button()["aria-label"], "Play " + species + " call");
+  click();
+  hideProfile();
+  assert.ok(audio[3].paused);
+  data.session.id = "hub";
+  await showProfile(key);
+  assert.ok(call().hidden);
+  assert.equal(audio.length, 4);
   global.fetch = async () => ({status:404});
   await showProfile(key);
   assert.equal(dom["#profile-feedback"].textContent, "Session not found.");

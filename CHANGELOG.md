@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.8
+
+- Corvids profiles have a speaker button that plays the depicted species’ call
+  on demand. Each recording links to its source and license.
+
 ## 0.4.7
 
 - The Nests dashboard shows each helper’s heartbeat, version, platform, rooks

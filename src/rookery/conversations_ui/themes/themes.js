@@ -14,10 +14,14 @@ window.rookeryVariant = function (id, n) {
   h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b) >>> 0; h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35) >>> 0; h ^= h >>> 16;  // murmur3 fmix32
   return (h >>> 0) % n;
 };
-window.rookeryAvatar = function (base, theme, who, assigned, size = 128) {
+window.rookeryAvatarName = function (theme, who, assigned) {
   const t = window.ROOKERY_THEMES[theme];
   const slot = assigned?.has(who.id) ? assigned.get(who.id) : window.rookeryVariant(who.id || "", t.variants.length);
-  const name = who.system ? "hub" : !who.id ? "unknown" : t.variants[slot];
+  return who.system ? "hub" : !who.id ? "unknown" : t.variants[slot];
+};
+window.rookeryAvatar = function (base, theme, who, assigned, size = 128) {
+  const t = window.ROOKERY_THEMES[theme];
+  const name = window.rookeryAvatarName(theme, who, assigned);
   return `${base}/${theme}/${size}/${name}.${t.ext}`;
 };
 // Reserve online identities first. History keeps its slot across views; promoting

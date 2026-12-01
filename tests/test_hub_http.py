@@ -269,6 +269,10 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
         auth = (b'authorization', b'Basic ' + base64.b64encode(f'viewer:{self.token}'.encode()))
         for path, mime, magic in [
             ('/themes/themes.js', b'text/javascript; charset=utf-8', b'//'),
+            ('/calls.mjs', b'text/javascript; charset=utf-8', b'export'),
+            ('/calls/CREDITS.md', b'text/plain; charset=utf-8', b'#'),
+            *[(f'/calls/{species}.ogg', b'audio/ogg', b'OggS')
+              for species in ('rook', 'raven', 'crow', 'jackdaw', 'magpie', 'jay', 'chough', 'nutcracker')],
             ('/portraits.mjs', b'text/javascript; charset=utf-8', b'import'),
             ('/themes/badges/claude.svg', b'image/svg+xml', b'<svg'),
             ('/themes/corvids-vibrant/128/rook.webp', b'image/webp', b'RIFF'),
@@ -282,8 +286,9 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(status, 200)
                 self.assertTrue(body.startswith(magic))
                 self.assertEqual(self.response_headers[b'content-type'], mime)
+                self.assertIn(b"media-src 'self';", self.response_headers[b'content-security-policy'])
                 self.assertIn(b"img-src 'self';", self.response_headers[b'content-security-policy'])
-        for path in ('/themes/corvids/64/rook.webp', '/themes/fruit/128/cherry.png', '/themes/../hub.py'):
+        for path in ('/calls/hub.ogg', '/calls/../hub.py', '/themes/corvids/64/rook.webp', '/themes/fruit/128/cherry.png', '/themes/../hub.py'):
             self.assertEqual((await self.request(app=app, path=path, method='GET', auth=False,
                                                  extra_headers=(host, auth)))[0], 404)
 

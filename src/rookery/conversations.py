@@ -22,6 +22,10 @@ ASSETS = {
     "/app.js": ("app.js", b"text/javascript; charset=utf-8"),
     "/themes/themes.js": ("themes/themes.js", b"text/javascript; charset=utf-8"),
     "/ordering.mjs": ("ordering.mjs", b"text/javascript; charset=utf-8"),
+    "/calls.mjs": ("calls.mjs", b"text/javascript; charset=utf-8"),
+    "/calls/CREDITS.md": ("calls/CREDITS.md", b"text/plain; charset=utf-8"),
+    **{f"/calls/{species}.ogg": (f"calls/{species}.ogg", b"audio/ogg")
+       for species in ("rook", "raven", "crow", "jackdaw", "magpie", "jay", "chough", "nutcracker")},
     "/nests.mjs": ("nests.mjs", b"text/javascript; charset=utf-8"),
     "/profile.mjs": ("profile.mjs", b"text/javascript; charset=utf-8"),
     "/routing.mjs": ("routing.mjs", b"text/javascript; charset=utf-8"),
@@ -349,7 +353,7 @@ def create_conversations_app(hub, password_hashes, hosts=()):
                 (b"cross-origin-opener-policy", b"same-origin"),
                 (b"content-security-policy",
                  b"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-                 b"img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
+                 b"img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
                 *extra,
             ]
             await send({"type": "http.response.start", "status": code, "headers": headers})

@@ -466,6 +466,14 @@ a.av:focus-visible { z-index: 1; }
 .profile-card { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow), var(--lift); padding: 18px 22px; min-width: 0; }
 .profile-card h3 { margin: 0 0 12px; }
 .profile-heading { display: flex; align-items: center; gap: 20px; }
+.profile-heading > div { min-width:0; }
+.profile-name-row { display:flex; flex-wrap:wrap; align-items:baseline; gap:.3rem .8rem; }
+.species-call { display:flex; flex-direction:column; align-items:flex-start; gap:.2rem; }
+.call-button { display:inline-flex; align-items:center; gap:.35rem; padding:.25rem .55rem; font-size:.8rem; }
+.call-button svg { width:1rem; height:1rem; }
+.call-credit, .call-status { color:var(--muted); font-size:.74rem; }
+.call-credit { text-underline-offset:.15em; }
+.call-status:empty { display:none; }
 .profile-heading .av { --s: 76px; }
 #profile-title { font-size: clamp(1.35rem,3vw,2rem); margin: 2px 0 5px; overflow-wrap: anywhere; }
 .profile-byline, .profile-note, .profile-card small, .profile-facts dt, .activity-bounds, .activity-legend { color: var(--muted); font-size: .81rem; }
