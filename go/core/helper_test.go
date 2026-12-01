@@ -363,17 +363,24 @@ func TestHelperRestartWithInflightClaim(t *testing.T) {
 	}
 }
 
+type unavailableStopWatcher struct{ platform.Service }
+
+func (unavailableStopWatcher) DaemonContext(context.Context) (context.Context, context.CancelFunc, error) {
+	return nil, nil, errors.New("stop pipe unavailable")
+}
+
 func TestHelperBackgroundLongPollDoesNotBlockRequestsOrRelist(t *testing.T) {
 	s := newStore(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 750*time.Millisecond)
 	defer cancel()
 	var mu sync.Mutex
-	lists, requests, syncs := 0, 0, 0
+	lists, requests, syncs, stops := 0, 0, 0, 0
 	client := core.Client{Store: s}
 	if _, err := client.Request(ctx, "ack", map[string]any{"message_id": messageID}, 0); err != nil {
 		t.Fatal(err)
 	}
-	h := core.Helper{Store: s, Node: "alpha"}
+	// An unavailable optional stop listener still permits sync, publish and clean shutdown.
+	h := core.Helper{Store: s, Node: "alpha", Service: unavailableStopWatcher{}}
 	h.Hub = helperHub{call: func(ctx context.Context, r core.RPCRequest) (json.RawMessage, error) {
 		switch r.Op {
 		case "sync":
@@ -396,6 +403,12 @@ func TestHelperBackgroundLongPollDoesNotBlockRequestsOrRelist(t *testing.T) {
 			requests++
 			mu.Unlock()
 			return json.RawMessage(`{}`), nil
+		case "goodbye":
+			stops++
+			if _, ok := ctx.Deadline(); !ok || ctx.Err() != nil {
+				t.Error("goodbye needs fresh bounded context")
+			}
+			return nil, &core.RemoteError{Text: "unknown operation"} // older hub
 		case "publish":
 			return json.RawMessage(`{}`), nil
 		default:
@@ -408,7 +421,7 @@ func TestHelperBackgroundLongPollDoesNotBlockRequestsOrRelist(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if lists != 1 || requests != 1 || syncs != 1 {
+	if lists != 1 || requests != 1 || syncs != 1 || stops != 1 {
 		t.Fatal("idle helper relisted or long poll blocked command upload", lists, requests, syncs)
 	}
 }

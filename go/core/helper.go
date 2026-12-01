@@ -21,6 +21,7 @@ type NativeHooks struct {
 }
 type Helper struct {
 	Process          platform.Process
+	Service          platform.Service
 	Store            *LocalStore
 	Hub              HubClient
 	Node             string
@@ -35,6 +36,8 @@ type Helper struct {
 	directoryLoaded  uint64
 	directoryReady   bool
 	nextDiscovery    time.Time
+	previousClocks   heartbeatClocks
+	pendingSleep     *sleepInterval
 	BusyDelivery     []string
 	// AutoEnroll reports the node's auto-enroll setting; it is read on every
 	// discovery, so switching it needs no restart. Nil means off.
@@ -170,6 +173,7 @@ func (h *Helper) Report(ctx context.Context) error {
 	return nil
 }
 func (h *Helper) Publish(ctx context.Context) error {
+	h.observeClocks(time.Now())
 	sessions := []Session{}
 	errs := map[string]string{}
 	if h.Native.Discover != nil {
@@ -200,7 +204,8 @@ func (h *Helper) Publish(ctx context.Context) error {
 		}
 		rows = append(rows, row)
 	}
-	request, e := sessionPublishRequest(rows, errs)
+	slept, awake := h.observeClocks(time.Now()) // Include awake time spent in discovery.
+	request, e := sessionPublishRequest(rows, errs, slept, awake)
 	if e != nil {
 		return e
 	}
@@ -214,6 +219,7 @@ func (h *Helper) Publish(ctx context.Context) error {
 	if e := json.Unmarshal(result, &published); e != nil {
 		return errors.New("invalid hub publish response")
 	}
+	h.pendingSleep = nil
 	if published.InvalidMetadata > 0 {
 		if h.ProviderErrors == nil {
 			h.ProviderErrors = map[string]string{}
@@ -476,6 +482,17 @@ func (h *Helper) Run(ctx context.Context, once bool) error {
 		_ = h.Health(ctx, false, e)
 		return e
 	}
+	if managed, ok := h.Service.(interface {
+		DaemonContext(context.Context) (context.Context, context.CancelFunc, error)
+	}); ok {
+		managedCtx, closeWatcher, err := managed.DaemonContext(ctx)
+		if err != nil {
+			log.Print("scheduled task stop listener unavailable; helper will continue with signal handling")
+		} else {
+			ctx = managedCtx
+			defer closeWatcher()
+		}
+	}
 	syncCtx, stopSync := context.WithCancel(ctx)
 	h.syncMu.Lock()
 	h.syncRunning = true
@@ -527,6 +544,9 @@ func (h *Helper) Run(ctx context.Context, once bool) error {
 		}
 		select {
 		case <-ctx.Done():
+			shutdown, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = RPC(shutdown, h.Hub, "goodbye", map[string]any{}, nil)
+			cancel()
 			return nil
 		case <-time.After(delay):
 		}

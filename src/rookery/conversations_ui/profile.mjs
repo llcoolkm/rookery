@@ -1,3 +1,4 @@
+import {nestLink} from "./routing.mjs";
 import {namedPortrait, nameOf, portrait, providerOf, updatePortraits} from "./portraits.mjs";
 
 const date = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "short"});
@@ -45,7 +46,9 @@ function identity(data) {
   const title = el("h2", nameOf(s));
   title.id = "profile-title";
   title.tabIndex = -1;
-  titles.append(el("p", [providerOf(s), s.host].join(" · "), "profile-byline"), title);
+  const byline = el("p", undefined, "profile-byline");
+  byline.append(el("span", providerOf(s) + " · "), nestLink(s.host));
+  titles.append(byline, title);
   const presence = el("span", s.online ? "Online · " + s.status : "Offline", "profile-presence");
   presence.dataset.status = s.online ? s.status : "offline";
   titles.append(presence);
@@ -120,14 +123,79 @@ function svg(tag, attrs, text) {
   return node;
 }
 
-function activity(days) {
-  const card = section("Daily activity", "profile-activity");
+function calendar(days) {
+  const panel = el("div", undefined, "calendar");
+  const table = el("table", undefined, "calendar-grid");
+  table.setAttribute("aria-label", "Daily caws over the last 26 ISO weeks, UTC");
+  const monthFormat = new Intl.DateTimeFormat(undefined, {month:"short", timeZone:"UTC"});
+  const dayMs = 86400000;
+  const first = Date.parse(days[0].day + "T00:00:00Z");
+  const monday = first - ((new Date(first).getUTCDay() + 6) % 7) * dayMs;
+  const peak = Math.max(1, ...days.map(day => day.sent + day.received));
+  const points = new Map(days.map(day => [day.day, day]));
+  const end = Date.parse(days.at(-1).day + "T00:00:00Z");
+  const weeks = Math.ceil((end - monday + dayMs) / (7 * dayMs));
+  const head = table.createTHead().insertRow();
+  head.append(el("th", ""));
+  let month;
+  for (let week = 0; week < weeks; week++) {
+    const label = monthFormat.format(Math.min(end, monday + (week * 7 + 6) * dayMs));
+    if (month?.textContent === label) month.colSpan++;
+    else {
+      month = el("th", label);
+      month.scope = "colgroup";
+      month.colSpan = 1;
+      head.append(month);
+    }
+  }
+  const body = table.createTBody();
+  for (const [weekday, name] of ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].entries()) {
+    const row = body.insertRow();
+    const label = el("th");
+    label.scope = "row";
+    label.append(el("span", name, [0,2,4].includes(weekday) ? "" : "visually-hidden"));
+    row.append(label);
+    for (let week = 0; week < weeks; week++) {
+      const date = new Date(monday + (week * 7 + weekday) * dayMs).toISOString().slice(0,10);
+      const point = points.get(date);
+      const cell = el("td");
+      if (point) {
+        const description = date + " UTC: " + point.sent + " sent, " + point.received + " received";
+        cell.title = description;
+        cell.append(el("span", description, "visually-hidden"));
+        cell.dataset.level = Math.ceil(4 * (point.sent + point.received) / peak);
+      }
+      row.append(cell);
+    }
+  }
+  const legend = el("div", undefined, "calendar-legend");
+  legend.setAttribute("aria-label", "Daily caw count increases from left to right");
+  legend.append(el("span", "Less"));
+  for (let level = 0; level < 5; level++) {
+    const swatch = el("i");
+    swatch.dataset.level = level;
+    swatch.setAttribute("aria-hidden", "true");
+    legend.append(swatch);
+  }
+  legend.append(el("span", "More"));
+  panel.append(table, legend);
+  return panel;
+}
+
+export function activity(days, granularity = "day", id = "profile-activity") {
+  const card = section("Activity", id);
+  const useCalendar = granularity === "calendar";
+  card.append(el("p", useCalendar ? "Daily caws · last 26 weeks" : "per day", "activity-period"));
   if (!days.length) { card.append(el("p", "No caws recorded.")); return card; }
+  if (useCalendar) {
+    card.append(calendar(days));
+    return card;
+  }
   const legend = el("div", undefined, "activity-legend");
   legend.append(el("span", "Sent", "sent"), el("span", "Received", "received"));
-  const chart = svg("svg", {viewBox:"0 0 640 114", role:"img", "aria-labelledby":"activity-title activity-description"});
-  chart.append(svg("title", {id:"activity-title"}, "Sent and received messages per day"),
-    svg("desc", {id:"activity-description"}, "UTC days from " + days[0].day + " through " + days.at(-1).day));
+  const chart = svg("svg", {viewBox:"0 0 640 114", role:"img", "aria-labelledby":id + "-title " + id + "-description"});
+  chart.append(svg("title", {id:id + "-title"}, "Sent and received messages per day"),
+    svg("desc", {id:id + "-description"}, "UTC days, " + days[0].day + " through " + days.at(-1).day));
   const peak = Math.max(1, ...days.map(day => day.sent + day.received));
   const width = 640 / days.length;
   for (const [i, day] of days.entries()) {
@@ -208,7 +276,7 @@ export async function showProfile(key, focus = false) {
     if (!response.ok) throw new Error();
     const data = await response.json();
     if (current.signal.aborted) return;
-    content.replaceChildren(identity(data), stats(data), activity(data.activity), recent(data.recent), partners(data.partners));
+    content.replaceChildren(identity(data), activity(data.activity, data.activity_granularity), stats(data), recent(data.recent), partners(data.partners));
     feedback.textContent = "";
     updatePortraits();
     if (focus) document.querySelector("#profile-title").focus({preventScroll:true});

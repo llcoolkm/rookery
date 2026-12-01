@@ -262,7 +262,15 @@ func TestMCPParity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !reflect.DeepEqual(decodeJSON(t, raw), decodeJSON(t, c.Response)) {
+			want := decodeJSON(t, c.Response)
+			// The fixture is a historical protocol baseline; a newer binary
+			// identifies its own release in serverInfo.
+			if request.(map[string]any)["method"] == "initialize" {
+				if result, ok := want.(map[string]any)["result"].(map[string]any); ok {
+					result["serverInfo"].(map[string]any)["version"] = core.Version
+				}
+			}
+			if !reflect.DeepEqual(decodeJSON(t, raw), want) {
 				t.Fatalf("MCP response differs\ngot  %s\nwant %s", raw, c.Response)
 			}
 		})

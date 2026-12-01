@@ -1,6 +1,6 @@
 import asyncio
 import base64
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib.util
 import json
@@ -16,6 +16,7 @@ from unittest.mock import patch
 from urllib.parse import quote, urlencode
 import uuid
 
+from rookery import nest_view
 from rookery.conversations import _participant, _session_profile, _thread_page, _transcript, create_conversations_app
 from rookery.core import Error
 from rookery.hub import Hub, MAX_REQUEST, MESSAGE_BODY_RETENTION, authenticate_hash_file, create_app
@@ -419,6 +420,47 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
                               'received': {**zero, 'replied': 4, 'submitted': 1, 'failed': 1,
                                            'uncertain': 1, 'expired': 1}})
 
+    def test_rook_and_nest_chart_switch_after_thirty_days_and_bound_iso_weeks(self):
+        monday = datetime(2027, 1, 4, 7, tzinfo=timezone.utc)  # First week of ISO year 2027.
+        first = (monday - timedelta(days=30)).timestamp()
+        with patch("rookery.hub.time.time", return_value=first) as clock:
+            target, peer, _ = self._profile_sessions()
+            def send(sender, recipient):
+                mid = str(uuid.uuid4())
+                self.hub.call("server", "send", {"actor": sender, "to": recipient, "id": mid, "body": "sample"})
+                return mid
+
+            oldest = send(target, peer)
+            boundary = send(target, peer)
+            newest = send(peer, target)
+            clock.return_value = monday.timestamp()
+            with self.hub._tx() as db:
+                db.execute("UPDATE messages SET data=json_set(data,'$.created',?) WHERE id=?", (clock.return_value, newest))
+
+            def charts():
+                return [_session_profile(self.hub, target), nest_view.detail(self.hub, "server")]
+
+            for chart in charts():
+                self.assertEqual(chart["activity_granularity"], "day")
+                self.assertEqual(chart["activity"][0]["day"], "2026-12-05")
+                self.assertEqual(chart["activity"][-1]["day"], "2027-01-04")
+            clock.return_value += 1
+            for chart in charts():
+                self.assertEqual(chart["activity_granularity"], "calendar")
+                self.assertEqual(len(chart["activity"]), 176)
+                self.assertEqual([row["day"] for row in chart["activity"][-2:]], ["2027-01-03", "2027-01-04"])
+            cutoff = monday.replace(hour=0) - timedelta(weeks=25)
+            # Age the two synthetic rows without aging out their helper identity.
+            with self.hub._tx() as db:
+                for mid, at in [(oldest, cutoff.timestamp() - 1), (boundary, cutoff.timestamp())]:
+                    db.execute("UPDATE messages SET data=json_set(data,'$.created',?) WHERE id=?", (at, mid))
+            rook, nest = charts()
+            for chart in (rook, nest):
+                self.assertEqual(chart["activity"][0]["day"], cutoff.date().isoformat())
+            self.assertEqual([(sum(r["sent"] for r in c["activity"]), sum(r["received"] for r in c["activity"]))
+                              for c in (rook, nest)], [(1, 1), (2, 2)])
+            self.assertEqual((rook["activity"][0]["sent"], rook["activity"][-1]["received"]), (1, 1))
+
     def test_profile_partner_cap_preserves_recent_pair_links(self):
         rows = [{'id': str(uuid.uuid4()), 'provider': 'codex', 'status': 'idle'} for _ in range(11)]
         self.hub.call('server', 'publish', {'sessions': rows})
@@ -523,8 +565,10 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
             clock.return_value += 92 * 86400
             status, info = await profile(target, auth)
             self.assertEqual(status, 200)
-            self.assertEqual(len(info['activity']), 90)
-            self.assertTrue(all(not day['sent'] and not day['received'] for day in info['activity']))
+            self.assertEqual(info['activity_granularity'], 'calendar')
+            self.assertEqual(len(info['activity']), 176 + datetime.fromtimestamp(clock.return_value, timezone.utc).weekday())
+            self.assertEqual(sum(row['sent'] for row in info['activity']), 1)
+            self.assertEqual(sum(row['received'] for row in info['activity']), 1)
             self.assertIsNone(info['recent'][-1]['body'])  # cutoff applies before maintenance
             self.assertFalse(info['session']['online'])
             self.hub.maintain()
@@ -567,12 +611,64 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(status, 200)
             self.assertEqual(self.response_headers[b'cross-origin-resource-policy'], b'same-origin')
             self.assertEqual(self.response_headers[b'cross-origin-opener-policy'], b'same-origin')
-        self.assertEqual(json.loads(body), {'sessions': [
+        payload = json.loads(body)
+        self.assertEqual({row['node'] for row in payload['nodes']}, {'server', 'server02'})
+        self.assertEqual(payload['sessions'], [
             {'node': 'server', 'id': claude, 'provider': 'claude', 'name': claude, 'status': 'waiting', 'online': True,
              'waiting_for': 'permission', 'tmux': 'work:2', 'cwd': '/home/km/project', 'status_since': stamp},
             {'node': 'server02', 'id': codex, 'provider': 'codex', 'name': codex, 'status': 'unknown', 'online': False,
              'status_since': offline_stamp},
-        ]})
+        ])
+
+    async def test_nest_endpoints_count_retained_messages_and_require_viewer(self):
+        hashes = self.root / 'viewer.json'
+        hashes.write_text(json.dumps({'viewer': hashlib.sha256(self.token.encode()).hexdigest()}))
+        hashes.chmod(0o600)
+        app = create_conversations_app(self.hub, hashes)
+        host = (b'host', b'localhost')
+        auth = (b'authorization', b'Basic ' + base64.b64encode(f'viewer:{self.token}'.encode()))
+
+        async def get(path, *headers):
+            status, body = await self.request(app=app, path=path, method='GET', auth=False,
+                                              extra_headers=(host, *headers))
+            return status, json.loads(body)
+
+        for path in ('/api/nests', '/api/nests/server'):
+            self.assertEqual((await get(path))[0], 401)
+            self.assertEqual((await get(path, auth, (b'sec-fetch-site', b'cross-site')))[0], 403)
+        self.assertEqual((await get('/api/nests/never-seen', auth))[0], 404)
+        self.assertEqual((await get('/api/nests/invalid/node', auth))[0], 400)
+        actor, peer, _ = self._profile_sessions()
+        sid = str(uuid.uuid4())
+        remote = 'remote/codex:' + sid
+        self.hub.call('remote', 'publish', {'sessions': [{'provider': 'codex', 'id': sid, 'status': 'idle'}]})
+        self.hub.call('remote', 'enroll', {'target': remote})
+        self.hub.call('empty', 'publish', {'sessions': [], 'helper_version': '1.2.3', 'platform': 'linux'})
+        for sender, recipient in ((actor, peer), (actor, remote), (remote, actor)):
+            self.hub.call(sender.partition('/')[0], 'send',
+                          {'actor': sender, 'to': recipient, 'id': str(uuid.uuid4()), 'body': 'private content'})
+        status, overview = await get('/api/nests', auth)
+        self.assertEqual(status, 200)
+        nodes = {row['node']: row for row in overview['nodes']}
+        self.assertEqual({node: row['caws_7d'] for node, row in nodes.items()}, {'server': 3, 'remote': 2, 'empty': 0})
+        self.assertTrue(nodes['empty']['connected'])
+        self.assertEqual(nodes['empty']['online_rooks'], 0)
+        self.assertEqual(nodes['empty']['helper_version'], '1.2.3')
+        self.assertEqual(nodes['empty']['platform'], 'linux')
+        status, detail = await get('/api/nests/server', auth)
+        self.assertEqual(status, 200)
+        self.assertEqual((detail['sent'], detail['received']), (2, 2))
+        self.assertEqual(len(detail['rooks']), 3)
+        self.assertEqual(detail['activity_granularity'], 'day')
+        self.assertEqual(len(detail['activity']), 1)
+        self.assertEqual(sum(row['sent'] for row in detail['activity']), 2)
+        self.assertEqual(sum(row['received'] for row in detail['activity']), 2)
+        self.assertEqual(detail['partners'], [{'node': 'remote', 'sent': 1, 'received': 1, 'count': 2, 'available': True}])
+        self.assertNotIn('private content', json.dumps(detail))
+        with self.hub._tx() as db:
+            db.execute("DELETE FROM nodes WHERE node='remote'")
+        self.assertEqual((await get('/api/nests/remote', auth))[0], 404)
+        self.assertFalse((await get('/api/nests/server', auth))[1]['partners'][0]['available'])
 
     async def test_publish_with_skewed_helper_timestamp_keeps_presence_and_delivery(self):
         stamp = time.time()

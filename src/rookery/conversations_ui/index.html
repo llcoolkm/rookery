@@ -14,6 +14,7 @@
     <nav class="tabs" aria-label="Rookery hub">
       <a href="#conversations" id="conversations-link" aria-label="Caws (conversations)" aria-current="page">Caws</a>
       <a href="#sessions" id="sessions-link" aria-label="Rooks (sessions)">Rooks</a>
+      <a href="#nests" id="nests-link" aria-label="Nests (helpers)">Nests</a>
     </nav>
     <label class="search">
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -74,6 +75,13 @@
         <ol id="messages" class="messages"></ol>
       </div>
     </section>
+  </main>
+
+  <main id="nests-view" class="session-view" aria-label="Helper nodes" hidden>
+    <a id="back-nests" href="#nests" hidden>← Back to nests</a>
+    <h2 id="nest-title" tabindex="-1">Nests</h2>
+    <p id="nest-feedback" class="feedback" role="status"></p>
+    <div id="nest-content"></div>
   </main>
 
   <main id="route-missing" class="session-view" hidden>
