@@ -30,7 +30,8 @@ class ActivitySeries:
 def sessions(hub):
     with hub._tx(write=False) as db:
         now = time.time()
-        return {"sessions": hub._fleet_sessions(db, now),
+        seq = db.execute("SELECT seq FROM sqlite_sequence WHERE name='messages'").fetchone()
+        return {"sessions": hub._fleet_sessions(db, now), "latest_caw": seq[0] if seq else 0,
                 "nodes": node_history.summaries(db, now, include_uptime=False)}
 
 

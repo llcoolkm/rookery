@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.9
+
+- A flock of rooks crosses the dashboard on the first visit in a tab. In Settings,
+  choose **On** for a single rook on new caws, or **Off** to disable flights.
+  The dashboard honors the browser’s reduced-motion preference.
+
 ## 0.4.8
 
 - Corvids profiles have a speaker button that plays the depicted species’ call

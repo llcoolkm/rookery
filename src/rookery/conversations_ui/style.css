@@ -581,3 +581,8 @@ a.av:focus-visible { z-index: 1; }
 @media (max-width:60rem) {
   .nest-grid { grid-template-columns:minmax(0,1fr); grid-template-areas:"helper" "activity" "uptime" "rooks" "partners"; }
 }
+
+.rook-flight { position:fixed; z-index:1; inset:54px 0 auto; height:108px; pointer-events:none; overflow:hidden; color:var(--text); opacity:.72; }
+.rook-flight svg { position:absolute; inset:0 auto auto 0; fill:currentColor; }
+.rook-flight path { transform-origin:38px 24px; }
+@media (prefers-reduced-motion:reduce) { .rook-flight { display:none; } }

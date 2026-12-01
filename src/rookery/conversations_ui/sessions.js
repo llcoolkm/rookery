@@ -1,3 +1,4 @@
+import {observeCaws} from "/flight.mjs";
 import {nestChipState} from "/nests.mjs";
 import {nestLink} from "/routing.mjs";
 import {namedPortrait, sessionPerson, updatePortraits} from "/portraits.mjs";
@@ -161,6 +162,7 @@ export async function refreshSessions(force = false) {
     const data = await response.json();
     if (pending.signal.aborted) return;
     if (!Array.isArray(data.sessions)) throw new Error("Invalid sessions response");
+    observeCaws(data.latest_caw);
     const nextSignature = JSON.stringify([data.sessions, data.nodes]);
     if (force || signature !== nextSignature) {
       sessions = data.sessions;
