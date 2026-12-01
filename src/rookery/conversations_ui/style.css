@@ -361,6 +361,9 @@ button.quote:hover { color: var(--text); }
 .session-table thead { background: #eaf0ed; }
 .session-table thead th { white-space: nowrap; font-weight: 680; }
 .session-table tbody th { font-weight: 650; min-width: 9rem; }
+.session-name { display: inline-flex; align-items: center; gap: .65rem; }
+.session-name .av { --s: 32px; }
+.session-table tr[data-status="offline"] .av { opacity: .58; }
 .session-table tbody tr:last-child > * { border-bottom: 0; }
 .session-table tr[data-status="waiting"] { background: #fff5df; }
 .session-table tr[data-status="waiting"] > :first-child { box-shadow: inset 3px 0 #ac6417; }

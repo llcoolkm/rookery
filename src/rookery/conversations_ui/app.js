@@ -1,4 +1,4 @@
-import "/themes/themes.js";
+import {nameOf, portrait, providerOf, providers, sessionPerson, setPortraitTheme, themeBase, updatePortraits} from "/portraits.mjs";
 import {byRecentChange, orderedPair} from "/ordering.mjs";
 import {refreshSessions, showSessions} from "/sessions.js";
 
@@ -12,16 +12,12 @@ const transcript = $("#messages");
 const back = $("#back");
 const gear = $("#gear");
 const popover = $("#pop");
-const themeBase = "/themes";
-const providers = {claude: "Claude", codex: "Codex", agy: "AGY"};
 const fullDate = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "short"});
 const dayFormat = new Intl.DateTimeFormat(undefined, {dateStyle: "full"});
 const clock = new Intl.DateTimeFormat(undefined, {hour: "numeric", minute: "2-digit"});
 const dark = matchMedia("(prefers-color-scheme: dark)");
 const activeFilters = new URLSearchParams();
 const threads = new Map();
-const avatarAssignments = {slots: new Map(), online: new Set()};
-let onlineIds;
 let sessions = [];
 let selectedId = null;
 let nextBefore = null;
@@ -53,47 +49,6 @@ let theme = readSetting("rookery.avatarTheme");
 if (!Object.hasOwn(themes, theme)) theme = "corvids-vibrant";
 let mode = readSetting("rookery.mode");
 if (!["light", "dark", "system"].includes(mode)) mode = "system";
-
-function portrait(person) {
-  const tile = el("span", "av");
-  tile.dataset.id = person.id || "";
-  if (person.system || person.id === "hub") tile.dataset.system = "true";
-  const picture = el("img", "a");
-  picture.alt = "";
-  tile.append(picture);
-  if (!tile.dataset.system) {
-    const badge = el("img", "b");
-    badge.alt = "";
-    badge.src = themeBase + "/badges/" + (Object.hasOwn(providers, person.provider) ? person.provider : "unknown") + ".svg";
-    tile.append(badge);
-  }
-  tile.title = description(person);
-  return tile;
-}
-
-function updatePortraits() {
-  const tiles = [...workspace.querySelectorAll(".av")];
-  const ids = tiles.filter(tile => !tile.dataset.system && tile.dataset.id).map(tile => tile.dataset.id);
-  window.rookeryAssign(onlineIds, ids, themes[theme].variants.length, avatarAssignments);
-  for (const tile of tiles) {
-    tile.classList.toggle("sq", themes[theme].shape === "square");
-    const person = tile.dataset.system || avatarAssignments.slots.has(tile.dataset.id) ? tile.dataset : {};
-    const small = window.rookeryAvatar(themeBase, theme, person, avatarAssignments.slots, 64);
-    const large = window.rookeryAvatar(themeBase, theme, person, avatarAssignments.slots, 128);
-    const image = tile.querySelector(".a");
-    if (image.getAttribute("src") !== small) {
-      image.srcset = small + " 1x, " + large + " 2x";
-      image.src = small;
-    }
-  }
-  const logo = $("#logo");
-  const path = window.rookeryAvatar(themeBase, theme, {system: true}, null, 64);
-  if (logo.getAttribute("src") !== path) logo.src = path;
-}
-
-function nameOf(person) { return person.name || person.id || "Unknown"; }
-function providerOf(person) { return providers[person.provider] || "Unknown"; }
-function description(person) { return [nameOf(person), providerOf(person), person.host].filter(Boolean).join(" · "); }
 
 function relative(seconds) {
   if (seconds < 60) return "now";
@@ -189,24 +144,22 @@ function renderFilters() {
 function renderRail() {
   const rail = $("#rail");
   const visible = sessions.filter(session => session.online).sort(byRecentChange);
-  const people = visible.map(s => ({...s, id: s.node + "/" + s.provider + ":" + s.id, host: s.node}));
-  onlineIds = people.map(person => person.id);
-  const tiles = people.map(person => {
-    const tile = portrait(person);
+  const tiles = visible.map(session => {
+    const tile = portrait(sessionPerson(session));
     const dot = el("i", "dot");
-    dot.dataset.status = person.status;
+    dot.dataset.status = session.status;
     tile.append(dot);
     tile.setAttribute("role", "img");
-    tile.title = description(person) + " · " + person.status + " · " + person.id.split(":").at(-1).slice(0, 8);
+    tile.title += " · " + session.status + " · " + session.id.slice(0, 8);
     tile.setAttribute("aria-label", tile.title);
     return tile;
   });
   rail.replaceChildren(...tiles);
   if (!tiles.length) rail.append(el("span", "feedback", "None online"));
-  updatePortraits();
+  updatePortraits(sessions);
 }
 
-async function loadRail() {
+async function loadRail(force = false) {
   if (railRequest) return;
   const request = new AbortController();
   railRequest = request;
@@ -214,7 +167,7 @@ async function loadRail() {
     const data = await getJSON("/sessions", request);
     if (request.signal.aborted) return;
     const signature = JSON.stringify(data.sessions);
-    if (signature !== railSignature) {
+    if (force || signature !== railSignature) {
       sessions = data.sessions;
       renderFilters();
       renderRail();
@@ -375,7 +328,7 @@ function renderSettings() {
     b.setAttribute("aria-checked", selected);
     b.tabIndex = selected ? 0 : -1;
   }
-  updatePortraits();
+  setPortraitTheme(theme);
 }
 
 for (const [key, spec] of Object.entries(themes)) {
@@ -467,7 +420,7 @@ function showPage() {
   window.clearInterval(railTimer);
   if (isSessions) { railRequest?.abort(); railRequest = null; }
   else {
-    loadRail();
+    loadRail(true);
     railTimer = window.setInterval(() => { loadRail(); updateTimes(); }, 15000);
     if (!haveThreads && !listRequest) loadThreads();
   }

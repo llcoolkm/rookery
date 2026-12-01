@@ -265,6 +265,7 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
         auth = (b'authorization', b'Basic ' + base64.b64encode(f'viewer:{self.token}'.encode()))
         for path, mime, magic in [
             ('/themes/themes.js', b'text/javascript; charset=utf-8', b'//'),
+            ('/portraits.mjs', b'text/javascript; charset=utf-8', b'import'),
             ('/themes/badges/claude.svg', b'image/svg+xml', b'<svg'),
             ('/themes/corvids-vibrant/128/rook.webp', b'image/webp', b'RIFF'),
             ('/themes/emblems/64/unknown.webp', b'image/webp', b'RIFF'),

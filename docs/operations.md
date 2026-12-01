@@ -967,7 +967,9 @@ The browser remembers each viewer’s choices locally.
 
 The **Sessions** tab refreshes every five seconds and shows live sessions on
 every node, including published sessions awaiting enrollment. Use **Show offline**
-to include past session records. Both this table and the online rail show
+to include past session records. Offline rows appear dimmed. Each session
+uses the same avatar and provider badge here and in Conversations.
+Both this table and the online rail show
 the most recent status change first, with ties ordered by name and ID.
 Metadata such as working directory and tmux
 coordinates appears when the provider and helper supply it.
