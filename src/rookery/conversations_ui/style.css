@@ -178,7 +178,9 @@ body:has(.workspace[hidden]) #refresh { margin-inline-start: auto; }
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(320px, 30%) minmax(0, 1fr);
-  grid-template-rows: 58px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  --rail-height: calc(48px + env(safe-area-inset-bottom, 0px));
+  margin-bottom: var(--rail-height);
   gap: 14px;
   padding: 14px;
 }
@@ -197,7 +199,12 @@ body:has(.workspace[hidden]) #refresh { margin-inline-start: auto; }
 .av > .a { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; box-shadow: 0 0 0 2px var(--solid), 0 4px 10px -3px rgb(0 0 0 / 45%); }
 .av.sq > .a { border-radius: 24%; }
 .av > .b { position: absolute; right: -3px; bottom: -3px; width: max(13px, calc(var(--s, 40px) * .36)); aspect-ratio: 1; border-radius: 50%; box-shadow: 0 0 0 2px var(--solid); }
-.rail { grid-column: 1 / -1; flex-direction: row; align-items: center; gap: 16px; padding: 0 14px; }
+.rail {
+  position: fixed; inset: auto 0 0; z-index: 1;
+  height: var(--rail-height); flex-direction: row; align-items: center; gap: 16px;
+  padding: 0 max(14px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(14px, env(safe-area-inset-left));
+  border-width: 1px 0 0; border-radius: 0; box-shadow: none;
+}
 .rail h2 { flex: none; font-size: 11px; }
 #rail {
   --s: 30px;
@@ -416,11 +423,11 @@ button.quote:hover { color: var(--text); }
   .brand { margin-right: auto; gap: 6px; }
   .tabs a { padding-inline: 9px; }
   .search { order: 1; flex: 0 0 100%; }
-  .workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: 52px minmax(0, 1fr); gap: 8px; padding: 8px; }
-  .rail { flex-direction: row; align-items: center; gap: 6px; padding: 0 10px; }
+  .workspace { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 8px; }
+  .rail { gap: 6px; }
+  #rail .online-name { display: none; }
   #rail { gap: 14px; }
-  .chat, .workspace.thread-open .list, .workspace.thread-open .rail { display: none; }
-  .workspace.thread-open { grid-template-rows: minmax(0, 1fr); }
+  .chat, .workspace.thread-open .list { display: none; }
   .workspace.thread-open .chat { display: flex; }
   .back { display: inline-block; flex: none; }
   .chat > header { padding: 10px 12px; }

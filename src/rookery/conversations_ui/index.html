@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Caws · Rookery</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" type="module"></script>
@@ -54,10 +54,6 @@
   </header>
 
   <main class="workspace" aria-labelledby="dashboard-title">
-    <aside class="panel rail" aria-label="Online sessions">
-      <h2 id="rail-title">In the rookery</h2>
-      <div id="rail"></div>
-    </aside>
     <section class="panel list" aria-labelledby="threads-title">
       <header>
         <h2 id="threads-title">Rook pairs</h2>
@@ -82,6 +78,10 @@
         <ol id="messages" class="messages"></ol>
       </div>
     </section>
+    <aside class="panel rail" aria-label="Online sessions">
+      <h2 id="rail-title">In the rookery · <span id="rail-count">—</span></h2>
+      <div id="rail"></div>
+    </aside>
   </main>
 
   <main id="nests-view" class="session-view" aria-label="Helper nodes" hidden>

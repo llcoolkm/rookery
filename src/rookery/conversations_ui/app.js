@@ -169,6 +169,7 @@ function renderRail() {
     tile.setAttribute("aria-label", "View profile: " + tile.title);
     return tile;
   });
+  $("#rail-count").textContent = String(tiles.length);
   rail.replaceChildren(...tiles);
   if (!tiles.length) rail.append(el("span", "feedback", "None online"));
   rail.scrollLeft = offset;
@@ -195,6 +196,7 @@ async function loadRail(force = false) {
     }
   } catch {
     if (!request.signal.aborted) {
+      $("#rail-count").textContent = "—";
       rail.replaceChildren(el("span", "feedback", "Unavailable"));
       updateRailFade();
       railSignature = undefined;

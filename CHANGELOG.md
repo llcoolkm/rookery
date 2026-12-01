@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.10
+
+- Caws now keeps the online rook count and profile links in a slim bottom bar.
+  On phones the bar shows avatars and leaves room for the bottom safe area.
+
 ## 0.4.9
 
 - A flock of rooks crosses the dashboard on the first visit in a tab. In Settings,

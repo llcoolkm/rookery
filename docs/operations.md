@@ -163,7 +163,7 @@ Install the wheel with uv, selecting the interpreter explicitly.
 earlier in PATH may be older:
 
 ```sh
-uv tool install --python /usr/bin/python3 ./rookery_agents-0.4.9-py3-none-any.whl
+uv tool install --python /usr/bin/python3 ./rookery_agents-0.4.10-py3-none-any.whl
 ```
 
 For a dedicated environment instead of `uv tool`:
@@ -171,7 +171,7 @@ For a dedicated environment instead of `uv tool`:
 ```sh
 uv venv --python /usr/bin/python3 "$HOME/.local/share/rookery/venv"
 uv pip install --python "$HOME/.local/share/rookery/venv/bin/python" \
-  ./rookery_agents-0.4.9-py3-none-any.whl
+  ./rookery_agents-0.4.10-py3-none-any.whl
 export PATH="$HOME/.local/share/rookery/venv/bin:$PATH"
 ```
 
@@ -633,9 +633,9 @@ sudo systemctl enable --now rookery-hub.service
 
 The repository's Dockerfile builds a hub image that runs as UID 10001 with a
 volume at `/data`; release builds publish it as `ghcr.io/llcoolkm/rookery`.
-Tags are the release versions with a `v` prefix, such as `v0.4.9`; there is no
+Tags are the release versions with a `v` prefix, such as `v0.4.10`; there is no
 `latest` tag. Pin a version, and preferably the digest
-(`ghcr.io/llcoolkm/rookery:v0.4.9@sha256:...`), so an update is a deliberate
+(`ghcr.io/llcoolkm/rookery:v0.4.10@sha256:...`), so an update is a deliberate
 change. Inside the container the listeners must bind all interfaces; publish
 them on the host's loopback only:
 
@@ -646,7 +646,7 @@ docker run -d --name rookery-hub --restart unless-stopped \
   -v rookery-hub-data:/data \
   -v /etc/rookery-hub/tokens.json:/run/rookery/tokens.json:ro \
   -p 127.0.0.1:8787:8787 -p 127.0.0.1:8788:8788 \
-  ghcr.io/llcoolkm/rookery:v0.4.9 \
+  ghcr.io/llcoolkm/rookery:v0.4.10 \
   hub serve --db /data/state/hub.sqlite3 --tokens /run/rookery/tokens.json \
   --listen 0.0.0.0:8787 --metrics-listen 0.0.0.0:8788
 ```
@@ -969,7 +969,9 @@ identities, so sessions sharing a display name can be told apart. The gear
 opens the avatar and appearance settings. Corvids (plates) is the default.
 The browser remembers each viewer’s choices locally.
 
-The **In the rookery** strip shows sessions by most recent status change. The ring
+At the bottom of Caws, **In the rookery** shows the online count and lists
+sessions by most recent status change. Select a name or avatar to open its
+profile. On phones the bar shows avatars only. The ring
 around an avatar is green for idle, blue for busy, amber for waiting and grey
 for unknown. The avatar’s tooltip and accessible name include its status. Scroll the strip
 horizontally to see more sessions.
