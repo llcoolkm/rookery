@@ -2,28 +2,19 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Caws · Rookery</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" type="module"></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><img id="logo" width="32" height="32" alt="">Rookery</div>
-    <h1 id="dashboard-title" class="visually-hidden">Caws</h1>
+    <button id="fly-flock" class="brand" type="button" aria-label="Rookery · fly a flock" title="Fly a flock"><img id="logo" width="32" height="32" alt="">Rookery</button>
     <nav class="tabs" aria-label="Rookery hub">
       <a href="#conversations" id="conversations-link" aria-label="Caws (conversations)" aria-current="page">Caws</a>
       <a href="#sessions" id="sessions-link" aria-label="Rooks (sessions)">Rooks</a>
       <a href="#nests" id="nests-link" aria-label="Nests (helpers)">Nests</a>
     </nav>
-    <label class="search">
-      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>
-      </svg>
-      <input id="search" type="search" aria-label="Search conversations" aria-keyshortcuts="/"
-             placeholder="Search messages, sessions, nodes" autocomplete="off" maxlength="128">
-      <kbd aria-hidden="true">/</kbd>
-    </label>
     <button id="refresh" type="button" class="icon-button" aria-label="Refresh" title="Refresh">
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M20 6v5h-5"/><path d="M19.2 10a7.5 7.5 0 1 0-.8 6.4"/>
@@ -46,18 +37,25 @@
       <hr>
       <label for="flying-rooks">Flying rooks</label>
       <select id="flying-rooks">
-        <option value="on">On</option>
-        <option value="first" selected>First load only</option>
+        <option value="load" selected>On page load</option>
+        <option value="load-and-caws">On page load and new caws</option>
         <option value="off">Off</option>
       </select>
     </section>
   </header>
 
-  <main class="workspace" aria-labelledby="dashboard-title">
-    <aside class="panel rail" aria-label="Online sessions">
-      <h2 id="rail-title">In the rookery</h2>
-      <div id="rail"></div>
-    </aside>
+  <header id="caws-title-row" class="page-heading frame">
+    <h1 id="dashboard-title">Caws</h1>
+    <label class="search">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>
+      </svg>
+      <input id="search" type="search" aria-label="Search conversations" aria-keyshortcuts="/"
+             placeholder="Search messages, sessions, nodes" autocomplete="off" maxlength="128">
+      <kbd aria-hidden="true">/</kbd>
+    </label>
+  </header>
+  <main class="workspace frame" aria-labelledby="dashboard-title">
     <section class="panel list" aria-labelledby="threads-title">
       <header>
         <h2 id="threads-title">Rook pairs</h2>
@@ -84,50 +82,57 @@
     </section>
   </main>
 
-  <main id="nests-view" class="session-view" aria-label="Helper nodes" hidden>
+  <main id="nests-view" class="session-view frame" aria-label="Helper nodes" hidden>
     <a id="back-nests" href="#nests" hidden>← Back to nests</a>
-    <h2 id="nest-title" tabindex="-1">Nests</h2>
+    <header class="page-heading"><h1 id="nest-title" tabindex="-1">Nests</h1></header>
     <p id="nest-feedback" class="feedback" role="status"></p>
     <div id="nest-content"></div>
   </main>
 
-  <main id="route-missing" class="session-view" hidden>
+  <main id="route-missing" class="session-view frame" hidden>
     <h2 tabindex="-1">Page not found.</h2>
     <a href="#conversations">Back to Caws</a>
   </main>
 
-  <main id="profile-view" aria-label="Session profile" hidden>
+  <main class="frame" id="profile-view" aria-label="Session profile" hidden>
     <a id="profile-back" href="#sessions">← Back to rooks</a>
     <p id="profile-feedback" class="feedback" role="status"></p>
     <div id="profile-content"></div>
   </main>
 
-  <main class="session-view" id="session-view" aria-labelledby="session-title" hidden>
-    <div class="session-header">
-      <h2 id="session-title">Rooks</h2>
-      <label class="offline-toggle"><input type="checkbox" id="show-offline"> Show offline sessions</label>
-    </div>
-    <h3 class="nests-title">Nests</h3>
-    <ul id="node-counts" class="node-counts" aria-label="Sessions per node"></ul>
-    <p id="session-feedback" class="feedback session-feedback" role="status">Loading sessions…</p>
-    <button type="button" class="button" id="clear-nests" hidden>Clear nest filters</button>
-    <div id="session-table-scroll" class="session-table-scroll" role="region" aria-label="Session details" tabindex="0" hidden>
-      <table class="session-table" aria-labelledby="session-title">
-        <thead>
-          <tr>
-            <th scope="col">Node</th>
-            <th scope="col">Provider</th>
-            <th scope="col">Name</th>
-            <th scope="col">Status</th>
-            <th scope="col">Waiting for</th>
-            <th scope="col">Since change</th>
-            <th scope="col">tmux</th>
-            <th scope="col">Working directory</th>
-          </tr>
-        </thead>
-        <tbody id="session-rows"></tbody>
-      </table>
-    </div>
+  <main class="session-view frame" id="session-view" aria-labelledby="session-title" hidden>
+    <header class="page-heading">
+      <h1 id="session-title">Rooks</h1>
+      <div class="rooks-controls">
+        <ul id="node-counts" class="node-counts" aria-label="Sessions per node"></ul>
+        <label class="offline-toggle"><input type="checkbox" id="show-offline"> Show offline sessions</label>
+      </div>
+    </header>
+    <section class="profile-card roster-card" aria-label="Rook directory">
+      <p id="session-feedback" class="feedback session-feedback" role="status">Loading sessions…</p>
+      <button type="button" class="button" id="clear-nests" hidden>Clear nest filters</button>
+      <div id="session-table-scroll" class="session-table-scroll" role="region" aria-label="Session details" tabindex="0" hidden>
+        <table class="session-table" aria-labelledby="session-title">
+          <thead>
+            <tr>
+              <th scope="col">Node</th>
+              <th scope="col">Provider</th>
+              <th scope="col">Name</th>
+              <th scope="col">Status</th>
+              <th scope="col">Waiting for</th>
+              <th scope="col">Since change</th>
+              <th scope="col">tmux</th>
+              <th scope="col">Working directory</th>
+            </tr>
+          </thead>
+          <tbody id="session-rows"></tbody>
+        </table>
+      </div>
+    </section>
   </main>
+  <aside class="panel rail" aria-label="Online sessions">
+    <h2 id="rail-title">In the rookery · <span id="rail-count">—</span></h2>
+    <div id="rail"></div>
+  </aside>
 </body>
 </html>

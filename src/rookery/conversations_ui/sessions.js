@@ -1,5 +1,5 @@
-import {observeCaws} from "/flight.mjs";
-import {nestChipState} from "/nests.mjs";
+import {sortableTable, statusRank} from "/sortable.mjs";
+import {nestItem, updateNestItem} from "/nests.mjs";
 import {nestLink} from "/routing.mjs";
 import {namedPortrait, sessionPerson, updatePortraits} from "/portraits.mjs";
 import {nestView} from "/ordering.mjs";
@@ -11,6 +11,7 @@ const clearNests = document.querySelector("#clear-nests");
 const selectedNests = new Set();
 const table = document.querySelector("#session-table-scroll");
 const rows = document.querySelector("#session-rows");
+const setSessionRows = sortableTable("rooks", table.querySelector("thead tr"), rows);
 const feedback = document.querySelector("#session-feedback");
 
 const statuses = new Map([
@@ -27,6 +28,7 @@ let signature = null;
 let request;
 let poller;
 let refreshFailed = false;
+let reportRoster;
 
 function label(tag, text) {
   const node = document.createElement(tag);
@@ -64,20 +66,12 @@ function renderCounts(nodes) {
   const keys = helpers ? [...helpers.keys()] : [...nodes.keys()];
   for (const node of keys.sort(names.compare)) {
     const count = nodes.get(node) || {online:0, total:0};
-    const health = nestChipState(helpers?.get(node), count);
     const item = document.createElement("li");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "chip";
+    const button = nestItem(node, helpers?.get(node), count, true);
     button.dataset.node = node;
     button.dataset.online = count.online;
     button.dataset.total = count.total;
     button.setAttribute("aria-pressed", selectedNests.has(node));
-    button.dataset.helper = health.state;
-    const dot = label("span", "");
-    dot.className = "helper-dot";
-    dot.setAttribute("aria-hidden", "true");
-    button.append(dot, label("strong", node), label("span", health.text));
     item.append(button);
     items.push(item);
   }
@@ -89,6 +83,7 @@ function renderRow(session) {
   const current = currentStatus(session);
   const row = document.createElement("tr");
   row.dataset.status = current;
+  row.dataset.sessionKey = sessionPerson(session).id;
 
   const name = document.createElement("th");
   name.className = "session-name-cell";
@@ -126,9 +121,18 @@ function renderTable(roster) {
   const {visible, totals} = nestView(sessions, selectedNests, showOffline.checked);
   renderCounts(totals);
   clearNests.hidden = visible.length > 0 || !selectedNests.size;
-  const fragment = document.createDocumentFragment();
-  for (const session of visible) fragment.append(renderRow(session));
-  rows.replaceChildren(fragment);
+  const focused = rows.contains(document.activeElement) ? document.activeElement : null;
+  const focusedKey = focused?.closest("tr")?.dataset.sessionKey;
+  setSessionRows(visible.map(s => {
+    const status = currentStatus(s);
+    return {row:renderRow(s), values:[s.node, providers.get(s.provider) || s.provider,
+      s.name || sessionPerson(s).id, statusRank(status), status === "waiting" ? s.waiting_for : null,
+      s.status_since, s.tmux, s.cwd]};
+  }));
+  if (focused?.href) {
+    const row = [...rows.children].find(r => r.dataset.sessionKey === focusedKey);
+    [...(row?.querySelectorAll("a") || [])].find(a => a.href === focused.href)?.focus({preventScroll:true});
+  }
   table.hidden = visible.length === 0;
   updatePortraits(roster);
   updateElapsedTimes();
@@ -162,7 +166,7 @@ export async function refreshSessions(force = false) {
     const data = await response.json();
     if (pending.signal.aborted) return;
     if (!Array.isArray(data.sessions)) throw new Error("Invalid sessions response");
-    observeCaws(data.latest_caw);
+    reportRoster(data);
     const nextSignature = JSON.stringify([data.sessions, data.nodes]);
     if (force || signature !== nextSignature) {
       sessions = data.sessions;
@@ -171,16 +175,16 @@ export async function refreshSessions(force = false) {
       renderTable(sessions);
       signature = nextSignature;
     } else {
-      for (const button of counts.querySelectorAll('button[data-helper="down"]')) {
+      for (const button of counts.querySelectorAll('button:is([data-helper="down"],[data-helper="asleep"],[data-helper="stopped"])')) {
         const node = button.dataset.node;
-        const text = nestChipState(helpers.get(node), {online:Number(button.dataset.online), total:Number(button.dataset.total)}).text;
-        if (button.lastElementChild.textContent !== text) button.lastElementChild.textContent = text;
+        updateNestItem(button, node, helpers.get(node), {online:Number(button.dataset.online), total:Number(button.dataset.total)});
       }
     }
     refreshFailed = false;
     renderFeedback();
   } catch {
     if (!pending.signal.aborted) {
+      reportRoster(null);
       refreshFailed = true;
       renderFeedback();
     }
@@ -189,7 +193,8 @@ export async function refreshSessions(force = false) {
   }
 }
 
-export function showSessions(visible) {
+export function showSessions(visible, onRoster) {
+  reportRoster = onRoster;
   if (view.hidden === !visible) return;
   view.hidden = !visible;
   if (visible) {

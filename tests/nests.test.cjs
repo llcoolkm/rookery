@@ -15,15 +15,16 @@ test("nest chips distinguish helper health from session count, including zero ro
   t.after(() => { delete global.window; });
   const {nestChipState, intervalLabel} = await import("../src/rookery/conversations_ui/nests.mjs");
   const count = {online:0, total:3};
-  assert.deepEqual(nestChipState({connected:true}, count), {state:"up", text:"Connected · 0/3 online"});
-  assert.deepEqual(nestChipState({connected:true}, {online:0,total:0}), {state:"up", text:"Connected · 0 rooks"});
+  assert.deepEqual(nestChipState({connected:true}, count), {state:"up", summary:"0/3 online", text:"Connected · 0/3 online"});
+  assert.deepEqual(nestChipState({connected:true}, {online:0,total:0}), {state:"up", summary:"0 rooks", text:"Connected · 0 rooks"});
   for (const [reason,label] of [["lost","Connection lost"],["asleep","Asleep"],["stopped","Clean stop"],["unknown","Reason unknown"]]) {
     const node = {connected:false, last_seen:480, reason};
-    assert.deepEqual(nestChipState(node, count, 11280), {state:"down", text:"Helper down · " + label + " · last seen 3h ago · 0/3 online"});
+    const state = ["asleep","stopped"].includes(reason) ? reason : "down";
+    assert.deepEqual(nestChipState(node, count, 11280), {state, summary:state + " · 3h", text:"Helper down · " + label + " · last seen 3h ago · 0/3 online"});
     assert.equal(intervalLabel({state:"down", reason}), "Down · " + label);
   }
   assert.equal(intervalLabel({state:"unknown", reason:"hub_down"}), "Hub unavailable");
   assert.equal(intervalLabel({state:"unknown"}), "Unobserved");
   assert.equal(intervalLabel({state:"up"}), "Connected");
-  assert.deepEqual(nestChipState(null, count), {state:"unknown", text:"Helper unknown · 0/3 online"});
+  assert.deepEqual(nestChipState(null, count), {state:"unknown", summary:"0/3 online", text:"Helper unknown · 0/3 online"});
 });

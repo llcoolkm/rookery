@@ -1,6 +1,6 @@
 import {initializeFlight, observeCaws} from "/flight.mjs";
 import {dashboardRoute} from "/routing.mjs";
-import {hasPortraitRoster, namedPortrait, nameOf, portrait, providerOf, providers, sessionPerson, setPortraitTheme, themeBase, updatePortraits} from "/portraits.mjs";
+import {namedPortrait, nameOf, portrait, providerOf, providers, sessionPerson, setPortraitTheme, themeBase, updatePortraits} from "/portraits.mjs";
 import {byRecentChange, orderedPair} from "/ordering.mjs";
 import {refreshSessions, showSessions} from "/sessions.js";
 import {showNests, refreshNests} from "/nests.mjs";
@@ -169,12 +169,32 @@ function renderRail() {
     tile.setAttribute("aria-label", "View profile: " + tile.title);
     return tile;
   });
+  $("#rail-count").textContent = String(tiles.length);
   rail.replaceChildren(...tiles);
   if (!tiles.length) rail.append(el("span", "feedback", "None online"));
   rail.scrollLeft = offset;
   if (focused) tiles.find(tile => tile.dataset.id === focused)?.focus({preventScroll: true});
   updatePortraits(sessions);
   updateRailFade();
+}
+
+function receiveRoster(data, force = false) {
+  if (!data) {
+    $("#rail-count").textContent = "—";
+    rail.replaceChildren(el("span", "feedback", "Unavailable"));
+    updateRailFade();
+    railSignature = undefined;
+    return;
+  }
+  observeCaws(data.latest_caw);
+  lastRailLoad = Date.now();
+  const signature = JSON.stringify(data.sessions);
+  if (force || signature !== railSignature) {
+    sessions = data.sessions;
+    renderFilters();
+    renderRail();
+    railSignature = signature;
+  }
 }
 
 async function loadRail(force = false) {
@@ -184,21 +204,9 @@ async function loadRail(force = false) {
   try {
     const data = await getJSON("/sessions", request);
     if (request.signal.aborted) return;
-    observeCaws(data.latest_caw);
-    lastRailLoad = Date.now();
-    const signature = JSON.stringify(data.sessions);
-    if (force || signature !== railSignature) {
-      sessions = data.sessions;
-      renderFilters();
-      renderRail();
-      railSignature = signature;
-    }
+    receiveRoster(data, force);
   } catch {
-    if (!request.signal.aborted) {
-      rail.replaceChildren(el("span", "feedback", "Unavailable"));
-      updateRailFade();
-      railSignature = undefined;
-    }
+    if (!request.signal.aborted) receiveRoster(null);
   } finally { if (railRequest === request) railRequest = null; }
 }
 
@@ -212,12 +220,12 @@ function pairNames(first, second) {
 
 function threadItem(thread) {
   const item = el("li", "thread");
-  const button = el("button", "thread-choice");
-  button.type = "button";
-  button.dataset.thread = thread.id;
-  button.setAttribute("aria-pressed", selectedId === thread.id);
+  const link = el("a", "thread-choice");
+  link.href = "#/conversation/" + encodeURIComponent(thread.id);
+  link.dataset.thread = thread.id;
+  link.setAttribute("aria-current", selectedId === thread.id ? "true" : "false");
   const [first, second] = orderedPair(thread);
-  button.title = "Open conversation";
+  link.title = "Open conversation";
   const action = el("span", "visually-hidden", "Open conversation between " + nameOf(first) + " and " + nameOf(second));
   const content = el("span", "t-snip", thread.preview == null ? "Body expired" : nameOf(thread.sender) + ": " + thread.preview);
   const side = el("span", "t-side");
@@ -228,13 +236,14 @@ function threadItem(thread) {
     side.append(count);
     item.classList.add("unread");
   } else side.append(delivery(thread.status));
-  button.append(action, content, side);
-  button.addEventListener("click", () => {
-    const hash = "#/conversation/" + encodeURIComponent(thread.id);
-    if (location.hash === hash) selectThread(thread.id, true);
-    else location.hash = hash;
+  link.append(action, content, side);
+  link.addEventListener("click", event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    list.querySelector('.thread-choice[aria-current="true"]')?.setAttribute("aria-current", "false");
+    link.setAttribute("aria-current", "true");
+    if (location.hash === link.hash) selectThread(thread.id, true);
   });
-  item.append(pairNames(first, second), button);
+  item.append(pairNames(first, second), link);
   return item;
 }
 
@@ -317,7 +326,7 @@ async function selectThread(id, open = false, messageId) {
   transcriptRequest?.abort();
   const previous = selectedId;
   selectedId = id;
-  for (const b of list.querySelectorAll("[data-thread]")) b.setAttribute("aria-pressed", b.dataset.thread === id);
+  for (const b of list.querySelectorAll("[data-thread]")) b.setAttribute("aria-current", b.dataset.thread === id ? "true" : "false");
   if (open) workspace.classList.add("thread-open");
   const title = $("#transcript-title");
   const meta = $("#participants");
@@ -449,7 +458,7 @@ search.addEventListener("input", () => {
 $("#refresh").addEventListener("click", () => {
   const route = dashboardRoute(location.hash);
   if (route.view === "missing") return;
-  if (route.view === "nests" || route.view === "nest") { refreshNests(); return; }
+  if (route.view === "nests" || route.view === "nest") { refreshNests(); loadRail(true); return; }
   if (route.view === "profile") { showProfile(route.key); loadRail(true); }
   else if (workspace.hidden) refreshSessions();
   else {
@@ -463,7 +472,7 @@ loadOlder.addEventListener("click", () => loadThreads(true));
 back.addEventListener("click", () => {
   workspace.classList.remove("thread-open");
   leavePairRoute();
-  list.querySelector('[aria-pressed="true"]')?.focus();
+  list.querySelector('.thread-choice[aria-current="true"]')?.focus();
 });
 
 function showPage(event) {
@@ -476,20 +485,28 @@ function showPage(event) {
     missing.querySelector("h2").textContent = route.message;
     missing.querySelector("h2").focus();
   }
-  search.closest(".search")?.toggleAttribute("hidden", workspace.hidden);
+  $("#caws-title-row").hidden = workspace.hidden;
+  $(".rail").hidden = !missing.hidden;
   const isProfile = route.view === "profile";
   const isNest = route.view === "nest" || route.view === "nests";
-  $("#dashboard-title").textContent = {conversations:"Caws", sessions:"Rooks", profile:"Rook", nests:"Nests", nest:route.node, missing:"Not found"}[route.view];
-  document.title = $("#dashboard-title").textContent + " · Rookery";
+  const pageName = {conversations:"Caws", sessions:"Rooks", profile:"Rook", nests:"Nests", nest:route.node, missing:"Not found"}[route.view];
+  document.title = pageName + " · Rookery";
   for (const [link, current] of [["#sessions-link", isSessions || isProfile], ["#conversations-link", !workspace.hidden], ["#nests-link", isNest]]) {
     if (current) $(link).setAttribute("aria-current", "page");
     else $(link).removeAttribute("aria-current");
   }
-  showSessions(isSessions);
-  showNests(isNest, route.node);
-  if (workspace.hidden) {
+  if (isSessions || !missing.hidden) {
     window.clearInterval(railTimer);
     railTimer = null;
+    railRequest?.abort();
+    railRequest = null;
+  } else if (!railTimer) {
+    if (railSignature === undefined || Date.now() - lastRailLoad >= railInterval) loadRail();
+    railTimer = window.setInterval(() => { loadRail(); updateTimes(); }, railInterval);
+  }
+  showSessions(isSessions, receiveRoster);
+  showNests(isNest, route.node);
+  if (workspace.hidden) {
     clearTimeout(filterTimer);
     listRequest?.abort();
     transcriptRequest?.abort();
@@ -501,21 +518,11 @@ function showPage(event) {
     from.href = previous || "#conversations";
     const backView = dashboardRoute(previous).view;
     from.textContent = backView === "sessions" ? "← Back to rooks" : backView === "profile" ? "← Back to rook" : backView === "nest" ? "← Back to nest" : "← Back to Caws";
-    if (!hasPortraitRoster()) loadRail();
     showProfile(route.key, true);
     return;
   }
   hideProfile();
-  if (isNest) {
-    if (route.node && !hasPortraitRoster()) loadRail();
-    return;
-  }
-  if (workspace.hidden) { railRequest?.abort(); railRequest = null; }
-  else {
-    if (!railTimer) {
-      if (railSignature === undefined || Date.now() - lastRailLoad >= railInterval) loadRail();
-      railTimer = window.setInterval(() => { loadRail(); updateTimes(); }, railInterval);
-    }
+  if (!workspace.hidden) {
     if (!haveThreads) loadThreads();
     const pair = route.pair;
     if (pair) selectThread(pair[0], true, pair[1]);
@@ -532,4 +539,4 @@ window.addEventListener("hashchange", showPage);
 renderFilters();
 renderSettings();
 showPage();
-initializeFlight($("#flying-rooks"));
+initializeFlight($("#flying-rooks"), $("#fly-flock"));

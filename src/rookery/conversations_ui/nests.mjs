@@ -1,3 +1,4 @@
+import {sortableTable} from "./sortable.mjs";
 import {activity} from "./profile.mjs";
 import {nestLink} from "./routing.mjs";
 import {namedPortrait, sessionPerson, updatePortraits} from "./portraits.mjs";
@@ -35,10 +36,39 @@ function reason(node) {
 
 export function nestChipState(node, counts, now = Date.now() / 1000) {
   const rooks = counts.total ? counts.online + "/" + counts.total + " online" : "0 rooks";
-  if (!node) return {state:"unknown", text:"Helper unknown · " + rooks};
-  if (node.connected) return {state:"up", text:"Connected · " + rooks};
-  const seen = Number.isFinite(node.last_seen) ? duration(now - node.last_seen) + " ago" : "unknown";
-  return {state:"down", text:"Helper down · " + reason(node) + " · last seen " + seen + " · " + rooks};
+  if (!node) return {state:"unknown", summary:rooks, text:"Helper unknown · " + rooks};
+  if (node.connected) return {state:"up", summary:rooks, text:"Connected · " + rooks};
+  const seen = Number.isFinite(node.last_seen) ? duration(now - node.last_seen) : null;
+  const state = ["asleep","stopped"].includes(node.reason) ? node.reason : "down";
+  return {state, summary:state + (seen ? " · " + seen : ""),
+    text:"Helper down · " + reason(node) + " · last seen " + (seen ? seen + " ago" : "unknown") + " · " + rooks};
+}
+
+export function updateNestItem(item, name, node, count) {
+  const {state, summary, text} = nestChipState(node, count);
+  item.dataset.helper = state;
+  item.setAttribute("aria-label", name + " · " + text);
+  const secondary = item.querySelector("small");
+  if (secondary.textContent !== summary) secondary.textContent = summary;
+}
+
+export function nestItem(name, node, count, filter = false) {
+  const item = filter ? el("button") : nestLink(name);
+  if (filter) item.type = "button";
+  item.className = filter ? "nest-item nest-filter" : "nest-item";
+  const icon = el("span", undefined, "nest-icon");
+  icon.setAttribute("aria-hidden", "true");
+  const nest = document.createElementNS(svgNS, "svg");
+  nest.setAttribute("viewBox", "0 0 32 32");
+  const twigs = document.createElementNS(svgNS, "path");
+  twigs.setAttribute("d", "M3 13q13 10 26-1M3 16q13 11 26-1M5 19q11 9 22-1M8 22q8 6 16-1M5 10l5 6m15-7-5 7M7 13l17 6M22 13 9 20");
+  nest.append(twigs);
+  icon.append(nest);
+  const caption = el("span");
+  caption.append(el("strong", name), el("small"));
+  item.replaceChildren(icon, caption);
+  updateNestItem(item, name, node, count);
+  return item;
 }
 
 function health(node) {
@@ -61,28 +91,28 @@ function fact(facts, name, value) {
   facts.append(group);
 }
 
-function table(headers) {
+// A formatted cell supplies [display, raw sort value]; plain cells serve as both.
+function dataTable(id, headers, rows) {
   const t = el("table", undefined, "session-table nest-table");
-  const row = t.createTHead().insertRow();
-  for (const header of headers) {
-    const th = el("th", header);
+  const header = t.createTHead().insertRow();
+  for (const title of headers) {
+    const th = el("th", title);
     th.scope = "col";
-    row.append(th);
+    header.append(th);
   }
-  return t;
-}
-
-function tableRow(body, cells) {
-  const row = body.insertRow();
-  cells.forEach((value, i) => {
-    const cell = el(i ? "td" : "th");
-    if (!i) cell.scope = "row";
-    cell.append(value instanceof Node ? value : String(value));
-    row.append(cell);
-  });
-}
-
-function scrollTable(t) {
+  const body = t.createTBody();
+  sortableTable(id, header, body)(rows.map(cells => {
+    const row = body.insertRow();
+    const values = cells.map((item, i) => {
+      const [display, value] = Array.isArray(item) ? item : [item, item];
+      const cell = el(i ? "td" : "th");
+      if (!i) cell.scope = "row";
+      cell.append(display instanceof Node ? display : String(display));
+      row.append(cell);
+      return value;
+    });
+    return {row, values};
+  }));
   const wrap = el("div", undefined, "session-table-scroll");
   wrap.append(t);
   return wrap;
@@ -90,13 +120,13 @@ function scrollTable(t) {
 
 function overview(nodes) {
   if (!nodes.length) return el("p", "No nests recorded.");
-  const t = table(["Nest", "Helper", "Last seen", "Helper version", "Platform", "Rooks online", "Caws · 7 days", "Uptime · 7 days"]);
-  const body = t.createTBody();
-  for (const n of nodes) {
-    tableRow(body, [nestLink(n.node), health(n), time(n.last_seen), n.helper_version || "Unknown", n.platform || "Unknown",
-      n.online_rooks + " / " + n.total_rooks, n.caws_7d, percent(n.uptime_7d)]);
-  }
-  return scrollTable(t);
+  return dataTable("nests", ["Nest", "Helper", "Last seen", "Helper version", "Platform", "Rooks online", "Caws · 7 days", "Uptime · 7 days"],
+    nodes.map(n => [
+      [nestItem(n.node, n, {online:n.online_rooks, total:n.total_rooks}), n.node],
+      [health(n), n.connected ? "Connected" : "Down · " + reason(n)], [time(n.last_seen), n.last_seen],
+      [n.helper_version || "Unknown", n.helper_version], [n.platform || "Unknown", n.platform],
+      [n.online_rooks + " / " + n.total_rooks, n.online_rooks], n.caws_7d, [percent(n.uptime_7d), n.uptime_7d],
+    ]));
 }
 
 function identity(data) {
@@ -161,24 +191,22 @@ function timeline(intervals) {
   }
   const details = el("details");
   details.append(el("summary", "Interval times and reasons"));
-  const t = table(["State", "Start", "End", "Duration"]);
-  const body = t.createTBody();
-  for (const i of [...intervals].reverse()) tableRow(body, [intervalLabel(i), time(i.start), time(i.end), duration(i.end-i.start)]);
-  details.append(scrollTable(t));
+  details.append(dataTable("nest-intervals", ["State", "Start", "End", "Duration"], [...intervals].reverse().map(i => [
+    intervalLabel(i), [time(i.start), i.start], [time(i.end), i.end], [duration(i.end-i.start), i.end-i.start],
+  ])));
   region.append(details);
   return region;
 }
 
 function uptime(data) {
   const section = card("Helper uptime", "nest-uptime");
-  const t = table(["Period", "Uptime", "Lost", "Asleep", "Stopped", "Unobserved"]);
-  const body = t.createTBody();
-  for (const [label, key] of [["7 days", "7d"], ["30 days","30d"]]) {
-    const w = data.windows[key];
-    tableRow(body, [label, percent(w.uptime_pct), duration(w.lost_seconds), duration(w.asleep_seconds),
-      duration(w.stopped_seconds), duration(w.unknown_seconds)]);
-  }
-  section.append(scrollTable(t), el("p", "Uptime measures connected time against connected time plus lost time.", "profile-note"),
+  const windows = [7, 30].map(days => {
+    const w = data.windows[days + "d"];
+    const totals = [w.lost_seconds, w.asleep_seconds, w.stopped_seconds, w.unknown_seconds];
+    return [[days + " days", days], [percent(w.uptime_pct), w.uptime_pct], ...totals.map(s => [duration(s), s])];
+  });
+  const t = dataTable("nest-uptime", ["Period", "Uptime", "Lost", "Asleep", "Stopped", "Unobserved"], windows);
+  section.append(t, el("p", "Uptime measures connected time against connected time plus lost time.", "profile-note"),
     timeline(data.timeline));
   return section;
 }
@@ -198,10 +226,9 @@ function detail(data) {
   const partners = card("Frequent nests", "nest-partners");
   if (!data.partners.length) partners.append(el("p", "No partner nests recorded."));
   else {
-    const t = table(["Nest", "Sent", "Received", "Total"]);
-    const body = t.createTBody();
-    for (const p of data.partners) tableRow(body, [p.available === false ? p.node : nestLink(p.node), p.sent, p.received, p.count]);
-    partners.append(scrollTable(t));
+    partners.append(dataTable("nest-partners", ["Nest", "Sent", "Received", "Total"], data.partners.map(p => [
+      [p.available === false ? p.node : nestLink(p.node), p.node], p.sent, p.received, p.count,
+    ])));
   }
   grid.append(identity(data), caws, uptime(data), rooks, partners);
   return grid;
@@ -229,6 +256,7 @@ export async function refreshNests() {
     const details = content.querySelector("details");
     if (opened && details) details.open = true;
     if (focused?.href) [...content.querySelectorAll("a")].find(a => a.href === focused.href)?.focus({preventScroll:true});
+    else if (focused?.classList.contains("table-sort")) document.getElementById(focused.id)?.focus({preventScroll:true});
     else if (focused?.tagName === "SUMMARY") details?.querySelector("summary")?.focus({preventScroll:true});
     feedback.textContent = "";
     updatePortraits();
@@ -248,6 +276,7 @@ export function showNests(visible, node) {
   if (!visible) return;
   document.querySelector("#nest-title").textContent = node || "Nests";
   document.querySelector("#back-nests").hidden = !node;
+  document.querySelector("#nest-content").classList.toggle("profile-card", !node);
   document.querySelector("#nest-content").replaceChildren();
   document.querySelector("#nest-feedback").textContent = "Loading nests…";
   refreshNests();

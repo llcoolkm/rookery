@@ -1,3 +1,4 @@
+import {sortableTable} from "./sortable.mjs";
 import {callCredits} from "./calls.mjs";
 import {nestLink} from "./routing.mjs";
 import {namedPortrait, nameOf, portrait, providerOf, updatePortraits} from "./portraits.mjs";
@@ -40,26 +41,27 @@ function fact(list, key, value) {
   list.append(item);
 }
 
-function speciesCall() {
+function speciesCall(person) {
+  const avatar = el("span", undefined, "call-avatar");
   const panel = el("div", undefined, "species-call");
   panel.hidden = true;
-  const button = el("button", undefined, "button call-button");
+  const button = el("button", undefined, "call-button");
   button.type = "button";
   const icon = svg("svg", {viewBox:"0 0 24 24", fill:"none", stroke:"currentColor", "stroke-width":1.8, "aria-hidden":"true"});
   icon.append(svg("path", {d:"M4 9h4l5-4v14l-5-4H4z M16 8a6 6 0 0 1 0 8 M19 5a10 10 0 0 1 0 14"}));
-  const label = el("span", "Play call");
-  button.append(icon, label);
+  const tile = portrait(person, false, update);
+  avatar.append(tile);
   const credit = el("a", "", "call-credit");
   const feedback = el("span", "", "call-status");
   feedback.setAttribute("role", "status");
-  panel.append(button, credit, feedback);
+  panel.append(credit, feedback);
 
   let species;
   let activeTheme;
   let playing;
   function showState() {
     const action = playing ? "Stop" : "Play";
-    label.textContent = action + " call";
+    button.dataset.playing = String(Boolean(playing));
     button.setAttribute("aria-label", action + " " + species + " call");
   }
   function stop() {
@@ -93,12 +95,16 @@ function speciesCall() {
     feedback.textContent = "";
     panel.hidden = !species;
     if (species) {
+      button.replaceChildren(tile, icon);
+      avatar.replaceChildren(button);
       const info = callCredits[species];
       credit.textContent = "Call: " + info.recordist + " · " + info.license;
       credit.href = info.url;
+    } else {
+      avatar.replaceChildren(tile);
     }
   }
-  return {panel, update, stop};
+  return {avatar, panel, stop};
 }
 
 function identity(data) {
@@ -106,20 +112,18 @@ function identity(data) {
   const card = el("section", undefined, "profile-card profile-identity");
   const heading = el("div", undefined, "profile-heading");
   const titles = el("div");
-  const title = el("h2", nameOf(s));
+  const title = el("h1", nameOf(s));
   title.id = "profile-title";
   title.tabIndex = -1;
   const byline = el("p", undefined, "profile-byline");
   byline.append(el("span", providerOf(s) + " · "), nestLink(s.host));
-  const nameRow = el("div", undefined, "profile-name-row");
-  const call = speciesCall();
+  const call = speciesCall(s);
   stopCall = call.stop;
-  nameRow.append(title, call.panel);
-  titles.append(byline, nameRow);
+  titles.append(byline, title, call.panel);
   const presence = el("span", s.online ? "Online · " + s.status : "Offline", "profile-presence");
   presence.dataset.status = s.online ? s.status : "offline";
   titles.append(presence);
-  heading.append(portrait(s, false, call.update), titles);
+  heading.append(call.avatar, titles);
   const key = el("code", s.id);
   const copy = el("button", "Copy key", "button");
   copy.id = "copy-key";
@@ -154,18 +158,19 @@ function identity(data) {
 
 function stats(data) {
   const card = section("Caws", "profile-stats");
-  function countTable(title, rows) {
+  function countTable(id, title, firstColumn, rows) {
     const table = el("table", undefined, "profile-stats");
     table.append(el("caption", title));
     const header = table.createTHead().insertRow();
-    for (const text of ["", "Sent", "Received"]) header.append(el("th", text));
+    for (const text of [firstColumn, "Sent", "Received"]) header.append(el("th", text));
     const body = table.createTBody();
-    for (const [label, sent, received] of rows) {
+    sortableTable(id, header, body)(rows.map(([label, sent, received]) => {
       const row = body.insertRow();
       const th = el("th", label);
       th.scope = "row";
       row.append(th, el("td", sent), el("td", received));
-    }
+      return {row, values:[label, sent, received]};
+    }));
     return table;
   }
   const kinds = [["All messages", "total"], ["Asks", "ask"], ["Replies", "reply"], ["Informs", "inform"]];
@@ -174,7 +179,7 @@ function stats(data) {
   const statuses = ["replied", "submitted", "expired", "failed", "uncertain", "acknowledged", "cancelled"];
   const outcomes = statuses.map(key => [key[0].toUpperCase() + key.slice(1), data.outcomes.sent[key], data.outcomes.received[key]]);
   const tables = el("div", undefined, "profile-counts");
-  tables.append(countTable("Message types", messages), countTable("Delivery outcomes", outcomes));
+  tables.append(countTable("message-types", "Message types", "Type", messages), countTable("delivery-outcomes", "Delivery outcomes", "Outcome", outcomes));
   card.append(tables);
   if (Number.isFinite(data.response_time.median_seconds)) {
     card.append(el("p", "Median reply time: " + duration(data.response_time.median_seconds) +
@@ -337,6 +342,7 @@ export async function showProfile(key, focus = false) {
   const content = document.querySelector("#profile-content");
   const feedback = document.querySelector("#profile-feedback");
   view.hidden = false;
+  const sortFocus = document.activeElement?.classList.contains("table-sort") ? document.activeElement.id : null;
   content.replaceChildren();
   feedback.textContent = "Loading profile…";
   try {
@@ -351,6 +357,7 @@ export async function showProfile(key, focus = false) {
     feedback.textContent = "";
     updatePortraits();
     if (focus) document.querySelector("#profile-title").focus({preventScroll:true});
+    else if (sortFocus && document.activeElement === document.body) document.getElementById(sortFocus)?.focus({preventScroll:true});
   } catch {
     if (!current.signal.aborted) feedback.textContent = "Could not load this profile. Use Refresh to try again.";
   }
