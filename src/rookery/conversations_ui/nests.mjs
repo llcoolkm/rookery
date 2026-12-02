@@ -1,7 +1,7 @@
 import {sortableTable} from "./sortable.mjs";
 import {activity} from "./profile.mjs";
 import {nestLink} from "./routing.mjs";
-import {namedPortrait, sessionPerson, updatePortraits} from "./portraits.mjs";
+import {namedPortrait, nestPortrait, sessionPerson, setNestRoster, updatePortraits} from "./portraits.mjs";
 import {byRecentChange} from "./ordering.mjs";
 
 const date = new Intl.DateTimeFormat(undefined, {dateStyle:"medium", timeStyle:"short"});
@@ -56,24 +56,16 @@ export function nestItem(name, node, count, filter = false) {
   const item = filter ? el("button") : nestLink(name);
   if (filter) item.type = "button";
   item.className = filter ? "nest-item nest-filter" : "nest-item";
-  const icon = el("span", undefined, "nest-icon");
-  icon.setAttribute("aria-hidden", "true");
-  const nest = document.createElementNS(svgNS, "svg");
-  nest.setAttribute("viewBox", "0 0 32 32");
-  const twigs = document.createElementNS(svgNS, "path");
-  twigs.setAttribute("d", "M3 13q13 10 26-1M3 16q13 11 26-1M5 19q11 9 22-1M8 22q8 6 16-1M5 10l5 6m15-7-5 7M7 13l17 6M22 13 9 20");
-  nest.append(twigs);
-  icon.append(nest);
   const caption = el("span");
   caption.append(el("strong", name), el("small"));
-  item.replaceChildren(icon, caption);
+  item.replaceChildren(nestPortrait(name), caption);
   updateNestItem(item, name, node, count);
   return item;
 }
 
 function health(node) {
   const badge = el("span", undefined, "helper-state");
-  badge.dataset.helper = node.connected ? "up" : "down";
+  badge.dataset.helper = node.connected ? "up" : ["asleep","stopped"].includes(node.reason) ? node.reason : "down";
   badge.append(el("i", "", "helper-dot"), el("span", node.connected ? "Connected" : "Down · " + reason(node)));
   return badge;
 }
@@ -119,6 +111,7 @@ function dataTable(id, headers, rows) {
 }
 
 function overview(nodes) {
+  setNestRoster(nodes);
   if (!nodes.length) return el("p", "No nests recorded.");
   return dataTable("nests", ["Nest", "Helper", "Last seen", "Helper version", "Platform", "Rooks online", "Caws · 7 days", "Uptime · 7 days"],
     nodes.map(n => [
@@ -132,7 +125,11 @@ function overview(nodes) {
 function identity(data) {
   const n = data.nest;
   const section = card("Helper", "nest-identity");
-  section.append(health(n));
+  const heading = el("div", undefined, "profile-heading");
+  const label = el("div");
+  label.append(section.firstElementChild, health(n));
+  heading.append(nestPortrait(n.node, 128), label);
+  section.append(heading);
   const facts = el("dl", undefined, "profile-facts");
   fact(facts, n.connected ? "Connected since" : "Down since", time(n.state_since));
   fact(facts, "Last seen", time(n.last_seen));

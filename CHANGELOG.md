@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.11
+
+- Nests have individual portraits in the overview, filters and nest profile. Both Corvids themes have matching artwork. Other themes use the photo portraits.
+
 ## 0.4.10
 
 - Caws, Rooks and Nests share a page frame and bottom online bar. The bar

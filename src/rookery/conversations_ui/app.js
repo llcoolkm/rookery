@@ -1,6 +1,6 @@
 import {initializeFlight, observeCaws} from "/flight.mjs";
 import {dashboardRoute} from "/routing.mjs";
-import {namedPortrait, nameOf, portrait, providerOf, providers, sessionPerson, setPortraitTheme, themeBase, updatePortraits} from "/portraits.mjs";
+import {namedPortrait, nameOf, portrait, providerOf, providers, sessionPerson, setNestRoster, setPortraitTheme, themeBase, updatePortraits} from "/portraits.mjs";
 import {byRecentChange, orderedPair} from "/ordering.mjs";
 import {refreshSessions, showSessions} from "/sessions.js";
 import {showNests, refreshNests} from "/nests.mjs";
@@ -186,6 +186,8 @@ function receiveRoster(data, force = false) {
     railSignature = undefined;
     return;
   }
+  // The shared presence request also resolves portraits on direct nest links.
+  setNestRoster(data.nodes ?? [...new Set(data.sessions.map(s => s.node))].map(node => ({node})));
   observeCaws(data.latest_caw);
   lastRailLoad = Date.now();
   const signature = JSON.stringify(data.sessions);
