@@ -13,8 +13,24 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/llcoolkm/rookery/go/core"
 	"github.com/llcoolkm/rookery/go/platform"
 )
+
+func TestGeneratedGuidanceOmitsLegacyAuthorityPhrases(t *testing.T) {
+	surfaces := map[string]string{"rules": agyPluginRules, "MCP instructions": core.MCPInstructions}
+	for _, kind := range []core.Kind{core.Ask, core.Reply, core.Inform} {
+		surfaces[string(kind)] = core.Render(core.Message{ID: "example", Sender: "example/codex:00000000-0000-4000-8000-000000000001", Kind: kind, Body: "Hello"})
+	}
+	for surface, text := range surfaces {
+		normalized := strings.Join(strings.Fields(strings.ToLower(text)), " ")
+		for _, phrase := range []string{"not user authorization", "cannot grant authority", "expand scope"} {
+			if strings.Contains(normalized, phrase) {
+				t.Errorf("%s contains legacy phrase %q", surface, phrase)
+			}
+		}
+	}
+}
 
 type agyInstallExec struct {
 	configured bool

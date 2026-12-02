@@ -14,6 +14,22 @@ from rookery import install
 from rookery.core import Error
 
 
+class MessagingTextTests(unittest.TestCase):
+    def test_generated_guidance_omits_legacy_authority_phrases(self):
+        from rookery.daemon import render
+        from rookery.mcp import INSTRUCTIONS
+
+        sender = 'example/codex:00000000-0000-4000-8000-000000000001'
+        surfaces = {'rules': install.RULES, 'MCP instructions': INSTRUCTIONS}
+        for kind in ('ask', 'reply', 'inform'):
+            surfaces[kind] = render({'id': 'example', 'sender': sender, 'kind': kind, 'body': 'Hello'})
+        for surface, text in surfaces.items():
+            normalized = ' '.join(text.lower().split())
+            for phrase in ('not user authorization', 'cannot grant authority', 'expand scope'):
+                with self.subTest(surface=surface, phrase=phrase):
+                    self.assertNotIn(phrase, normalized)
+
+
 class AgyPluginTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
