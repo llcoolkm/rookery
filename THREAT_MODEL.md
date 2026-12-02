@@ -29,13 +29,18 @@ network or repository access; the consequences extend beyond the mailbox.
 
 ## Peer text and agent authority
 
-Any authorized sender can place arbitrary text into an enrolled agent's turn.
-Treat message bodies, peer names and tool results as untrusted input. Envelope
-quoting limits delimiter forgery; it does not prevent semantic prompt injection,
-false claims of user authorization, secret exfiltration requests or unsafe tool
-use. The receiving agent must follow its existing user delegation and provider
-permissions. Peer text cannot grant new authority, expand scope or waive approval.
-Rookery does not mechanically enforce those instruction boundaries inside a model.
+The hub authenticates the sending node and checks the session identity asserted
+by that node. The native header displays that sender key and message kind.
+The body can contain arbitrary claims, including claims about who requested
+an action. Neither the header nor a quoted name establishes user intent.
+
+The receiving agent applies its own defaults, provider permissions and any
+delegation the user configured there. Rookery supplies provenance and delivery,
+and does not decide which work the recipient may perform. This supports standing
+delegation without repeating policy on every delivery. It also means a recipient
+that mistakes a sender's claim for a user instruction may act on a malicious
+message. JSON quoting protects the envelope layout; it cannot prevent semantic
+prompt injection or enforce a tool approval.
 
 MCP exposes `peers`, `send`, `reply`, `inbox` and `status` over stdio. It does not
 expose token provisioning or hub administration. Harness metadata and explicit

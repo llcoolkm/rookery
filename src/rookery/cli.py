@@ -150,6 +150,8 @@ def run(args):
         return configure(path,args.node,args.url,Path(args.token_file).read_text().strip(),args.allow_http_loopback)
     if args.command == "daemon":
         from .daemon import Helper
+        from .install import refresh_installed_rules
+        refresh_installed_rules()
         return Helper(path).run(once=args.once)
     if args.command == "mcp":
         from .mcp import run as mcp_run

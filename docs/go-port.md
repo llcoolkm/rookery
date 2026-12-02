@@ -175,8 +175,7 @@ forward raw exception strings, host/user/path/session data or secrets. The
 Python baseline has a known gap: `daemon.py` and `claude_adapter.py` forward raw
 `str(exc)` in some delivery error details; Go must not preserve this leakage.
 Do not borrow another harness session's tokens. Provider metadata binds the caller but does not isolate mutually hostile processes under
-the same OS account. Peer text carries work only within existing delegation;
-it cannot expand user authorization.
+the same OS account. The receiving session applies its own instructions and tool permissions when handling peer messages.
 
 ## Open questions for review
 

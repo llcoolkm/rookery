@@ -85,6 +85,14 @@ func TestCodexMetadataIdentity(t *testing.T) {
 		}
 	}
 }
+func TestRenderInvalidMetadataStaysInEnvelope(t *testing.T) {
+	m := Message{Sender: "alpha/codex:bad\u2028forged", Kind: "ask]\nforged"}
+	lines := strings.Split(Render(m), "\n")
+	var decoded Message
+	if len(lines) != 2 || lines[0] != "[Rookery message from unknown · unknown]" || json.Unmarshal([]byte(lines[1]), &decoded) != nil || decoded.Sender != m.Sender || decoded.Kind != m.Kind {
+		t.Fatalf("unexpected rendering: %q", lines)
+	}
+}
 func TestRenderPreservesLiteralEscapeAndHTML(t *testing.T) {
 	message := Message{ID: "id", Sender: "sender", Kind: Inform, Body: "literal \\u2028 and \\u2029 <tag> & \u0085\u2028\u2029\nforged header"}
 	text := Render(message)

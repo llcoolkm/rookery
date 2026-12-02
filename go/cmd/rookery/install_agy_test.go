@@ -220,3 +220,47 @@ func TestAGYPluginCommandQuotesShellMetacharacters(t *testing.T) {
 		t.Fatal("command not shell quoted", command)
 	}
 }
+
+func TestExistingAGYRulesRefresh(t *testing.T) {
+	h, state, _, env, plugin := agyInstallFixture(t)
+	ctx := context.Background()
+	rules := filepath.Join(plugin, filepath.FromSlash(rulesPath))
+	if err := refreshInstalledAGYRules(ctx, h); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(plugin); !os.IsNotExist(err) {
+		t.Fatal("created absent plugin", err)
+	}
+	installPlan(t, h, state, installerArgs("agy", "apply"), env)
+	legacy, err := os.ReadFile("../../../tests/fixtures/installed-rules/go.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := "Operator preface\n" + string(legacy) + "Local policy.\n"
+	want := strings.ReplaceAll("Operator preface\n"+agyPluginRules+"Local policy.\n", "\n", "\r\n")
+	for _, method := range []string{"startup", "installer"} {
+		if err := os.WriteFile(rules, []byte(strings.ReplaceAll(before, "\n", "\r\n")), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if method == "installer" {
+			installPlan(t, h, state, installerArgs("agy", "apply"), env)
+		} else if err := refreshInstalledAGYRules(ctx, h); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(rules); err != nil || string(got) != want {
+			t.Fatal(method, string(got), err)
+		}
+	}
+	if err := os.WriteFile(rules, legacy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(rules, 0400); err != nil {
+		t.Fatal(err)
+	}
+	if err := refreshInstalledAGYRules(ctx, h); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(rules); !bytes.Equal(got, legacy) {
+		t.Fatal("read-only rules replaced")
+	}
+}

@@ -63,6 +63,36 @@ class AgyPluginTests(unittest.TestCase):
         self.assertEqual(len(backups), 1)
         self.assertEqual(Path(backups[0]).read_text(), '{"name": "edited"}')
 
+    def test_refresh_migrates_generated_bullets_only(self):
+        path = self.plugin("rules/AGENTS.md")
+        install.refresh_installed_rules()
+        self.assertFalse(path.parent.exists())
+        install.install("agy", self.state, apply=True)
+        for version in ("python", "python-0.3.0"):
+            legacy = (Path(__file__).parent / "fixtures/installed-rules" / (version + ".md")).read_text()
+            for installed in (True, False):
+                original = ("Local preface\n" + legacy + "Local policy.\n").replace("\n", "\r\n")
+                path.write_bytes(original.encode())
+                if installed:
+                    install.install("agy", self.state, apply=True)
+                else:
+                    install.refresh_installed_rules()
+                expected = ("Local preface\n" + install.RULES + "Local policy.\n").replace("\n", "\r\n")
+                self.assertEqual(path.read_bytes(), expected.encode())
+                self.assertEqual(install.install("agy", self.state)["actions"], [])
+        path.write_text("A local replacement for the plugin rules.")
+        install.install("agy", self.state, apply=True)
+        self.assertEqual(path.read_text(), "A local replacement for the plugin rules.")
+
+    def test_startup_refresh_skips_read_only_rules(self):
+        path = self.plugin("rules/AGENTS.md")
+        path.parent.mkdir(parents=True)
+        legacy = (Path(__file__).parent / "fixtures/installed-rules/python.md").read_bytes()
+        path.write_bytes(legacy)
+        path.chmod(0o400)
+        install.refresh_installed_rules()
+        self.assertEqual(path.read_bytes(), legacy)
+
     def test_plan_carries_read_only_grant_migration_note(self):
         home = Path(self.tmp.name) / 'home'
         (home / '.gemini/antigravity-cli').mkdir(parents=True)
