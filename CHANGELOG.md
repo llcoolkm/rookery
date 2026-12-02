@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.13
+
+- Native deliveries identify the sender and message kind in their header. The receiving session applies its configured instructions and permissions.
+
 ## 0.4.12
 
 - The Eurasian jay portrait now plays a call recorded in Oslo by Ryan Hodnett.

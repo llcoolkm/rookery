@@ -163,7 +163,7 @@ Install the wheel with uv, selecting the interpreter explicitly.
 earlier in PATH may be older:
 
 ```sh
-uv tool install --python /usr/bin/python3 ./rookery_agents-0.4.12-py3-none-any.whl
+uv tool install --python /usr/bin/python3 ./rookery_agents-0.4.13-py3-none-any.whl
 ```
 
 For a dedicated environment instead of `uv tool`:
@@ -171,7 +171,7 @@ For a dedicated environment instead of `uv tool`:
 ```sh
 uv venv --python /usr/bin/python3 "$HOME/.local/share/rookery/venv"
 uv pip install --python "$HOME/.local/share/rookery/venv/bin/python" \
-  ./rookery_agents-0.4.12-py3-none-any.whl
+  ./rookery_agents-0.4.13-py3-none-any.whl
 export PATH="$HOME/.local/share/rookery/venv/bin:$PATH"
 ```
 
@@ -281,6 +281,11 @@ mode does not start at boot.
    `service start`, or `systemctl restart rookery-helper@USER.service`).
 3. Refresh the MCP server in running sessions; see
    [Refreshing running sessions](#refreshing-running-sessions-after-an-upgrade).
+
+Starting the upgraded helper refreshes the bundled messaging rule in existing
+AGY plugin installations. The migration recognizes the original Rookery rule
+and preserves local additions. For Claude and Codex the messaging guidance
+comes from the MCP server and takes effect when the session reconnects.
 
 Upgrade the hub first when a release notes a protocol change. If an earlier
 privileged invocation created root-owned `__pycache__` files and uv reports a
@@ -633,9 +638,9 @@ sudo systemctl enable --now rookery-hub.service
 
 The repository's Dockerfile builds a hub image that runs as UID 10001 with a
 volume at `/data`; release builds publish it as `ghcr.io/llcoolkm/rookery`.
-Tags are the release versions with a `v` prefix, such as `v0.4.12`; there is no
+Tags are the release versions with a `v` prefix, such as `v0.4.13`; there is no
 `latest` tag. Pin a version, and preferably the digest
-(`ghcr.io/llcoolkm/rookery:v0.4.12@sha256:...`), so an update is a deliberate
+(`ghcr.io/llcoolkm/rookery:v0.4.13@sha256:...`), so an update is a deliberate
 change. Inside the container the listeners must bind all interfaces; publish
 them on the host's loopback only:
 
@@ -646,7 +651,7 @@ docker run -d --name rookery-hub --restart unless-stopped \
   -v rookery-hub-data:/data \
   -v /etc/rookery-hub/tokens.json:/run/rookery/tokens.json:ro \
   -p 127.0.0.1:8787:8787 -p 127.0.0.1:8788:8788 \
-  ghcr.io/llcoolkm/rookery:v0.4.12 \
+  ghcr.io/llcoolkm/rookery:v0.4.13 \
   hub serve --db /data/state/hub.sqlite3 --tokens /run/rookery/tokens.json \
   --listen 0.0.0.0:8787 --metrics-listen 0.0.0.0:8788
 ```

@@ -13,8 +13,24 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/llcoolkm/rookery/go/core"
 	"github.com/llcoolkm/rookery/go/platform"
 )
+
+func TestGeneratedGuidanceOmitsLegacyAuthorityPhrases(t *testing.T) {
+	surfaces := map[string]string{"rules": agyPluginRules, "MCP instructions": core.MCPInstructions}
+	for _, kind := range []core.Kind{core.Ask, core.Reply, core.Inform} {
+		surfaces[string(kind)] = core.Render(core.Message{ID: "example", Sender: "example/codex:00000000-0000-4000-8000-000000000001", Kind: kind, Body: "Hello"})
+	}
+	for surface, text := range surfaces {
+		normalized := strings.Join(strings.Fields(strings.ToLower(text)), " ")
+		for _, phrase := range []string{"not user authorization", "cannot grant authority", "expand scope"} {
+			if strings.Contains(normalized, phrase) {
+				t.Errorf("%s contains legacy phrase %q", surface, phrase)
+			}
+		}
+	}
+}
 
 type agyInstallExec struct {
 	configured bool
@@ -218,5 +234,49 @@ func TestAGYPluginCommandQuotesShellMetacharacters(t *testing.T) {
 	command := hooks["rookery-go"]["SessionStart"][0]["command"].(string)
 	if !strings.Contains(command, "'\"'\"'") || !strings.Contains(command, "'/synthetic/state;$(literal)'") {
 		t.Fatal("command not shell quoted", command)
+	}
+}
+
+func TestExistingAGYRulesRefresh(t *testing.T) {
+	h, state, _, env, plugin := agyInstallFixture(t)
+	ctx := context.Background()
+	rules := filepath.Join(plugin, filepath.FromSlash(rulesPath))
+	if err := refreshInstalledAGYRules(ctx, h); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(plugin); !os.IsNotExist(err) {
+		t.Fatal("created absent plugin", err)
+	}
+	installPlan(t, h, state, installerArgs("agy", "apply"), env)
+	legacy, err := os.ReadFile("../../../tests/fixtures/installed-rules/go.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := "Operator preface\n" + string(legacy) + "Local policy.\n"
+	want := strings.ReplaceAll("Operator preface\n"+agyPluginRules+"Local policy.\n", "\n", "\r\n")
+	for _, method := range []string{"startup", "installer"} {
+		if err := os.WriteFile(rules, []byte(strings.ReplaceAll(before, "\n", "\r\n")), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if method == "installer" {
+			installPlan(t, h, state, installerArgs("agy", "apply"), env)
+		} else if err := refreshInstalledAGYRules(ctx, h); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(rules); err != nil || string(got) != want {
+			t.Fatal(method, string(got), err)
+		}
+	}
+	if err := os.WriteFile(rules, legacy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(rules, 0400); err != nil {
+		t.Fatal(err)
+	}
+	if err := refreshInstalledAGYRules(ctx, h); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(rules); !bytes.Equal(got, legacy) {
+		t.Fatal("read-only rules replaced")
 	}
 }
