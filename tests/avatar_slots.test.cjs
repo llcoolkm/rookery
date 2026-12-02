@@ -87,7 +87,7 @@ test("a direct Sessions visit uses the same slot and badge as rail and chat thro
     };
   }
   const logo = element();
-  global.document = {createElement: element, querySelectorAll: () => tiles, querySelector: () => logo};
+  global.document = {createElement: element, querySelectorAll: s => s === ".av" ? tiles : [], querySelector: () => logo};
   t.after(() => { delete global.document; });
   const roster = [];
   for (let i = 0; roster.length < 2; i++) {
@@ -136,4 +136,46 @@ test("avatar and visible name share a single full-key profile link", async t => 
     assert.ok(nodes.some(n => n.className === "profile-name" && n.textContent === person.name));
   }
   assert.equal(namedPortrait({id:"hub", system:true}).tag, "span");
+});
+
+test("nest variants follow first heartbeat and node name, across display orders and reloads", async () => {
+  const {assignNestSlots} = await import("../src/rookery/conversations_ui/portraits.mjs");
+  const nodes = [
+    {node:"z", first_heartbeat:null}, {node:"b", first_heartbeat:5}, {node:"a", first_heartbeat:5},
+    {node:"delta", first_heartbeat:6}, {node:"epsilon", first_heartbeat:7}, {node:"old", first_heartbeat:0},
+    {node:"y"}, {node:"m", first_heartbeat:11}, {node:"f", first_heartbeat:10},
+  ];
+  const expected = new Map(["old","a","b","delta","epsilon","f","m","y","z"].map((n, i) => [n, i % 8]));
+  assert.deepEqual(assignNestSlots(nodes), expected);
+  assert.deepEqual(assignNestSlots([...nodes].reverse()), expected);
+  assert.equal(new Set(assignNestSlots(nodes.slice(1)).values()).size, 8);
+});
+
+test("direct nest identity and list images share a slot and switch art with the theme", async t => {
+  const {nestPortrait, setNestRoster, setPortraitTheme} = await import("../src/rookery/conversations_ui/portraits.mjs");
+  const images = [];
+  function element() {
+    return {dataset:{}, children:[], append(n) { this.children.push(n); },
+      setAttribute(k,v) { this[k] = v; }, getAttribute(k) { return this[k] == null ? null : String(this[k]); }};
+  }
+  const logo = element();
+  global.document = {createElement:element, querySelectorAll:s => s === "img[data-nest]" ? images : [], querySelector:() => logo};
+  t.after(() => { delete global.document; });
+  setPortraitTheme("corvids-vibrant");
+  setNestRoster([]);
+  const large = nestPortrait("beta", 128).children[0];
+  images.push(large);
+  assert.equal(large.hidden, true);
+  setNestRoster([{node:"beta", first_heartbeat:20},{node:"alpha", first_heartbeat:10}]);
+  const small = nestPortrait("beta").children[0];
+  images.push(small);
+  for (const [theme, art] of [["corvids-vibrant","corvids-vibrant"],["corvids-photo","corvids-photo"],["robots","corvids-photo"]]) {
+    setPortraitTheme(theme);
+    assert.equal(large.hidden, false);
+    assert.equal(large.src, "/themes/" + art + "/128/nest-pine.webp");
+    assert.equal(small.src, "/themes/" + art + "/64/nest-pine.webp");
+    assert.equal(small.srcset, small.src + " 1x, " + large.src + " 2x");
+  }
+  setNestRoster([{node:"beta", first_heartbeat:20}]);
+  assert.match(large.src, /nest-oak\.webp$/);
 });

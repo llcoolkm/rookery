@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	Version      = "0.4.10"
+	Version      = "0.4.11"
 	MaxBodyBytes = 16384
 	MaxHops      = 6
 	// Sends live 12 hours: long enough to outlast a long turn or a dialog

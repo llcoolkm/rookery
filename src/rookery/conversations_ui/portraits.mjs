@@ -3,6 +3,7 @@ import "./themes/themes.js";
 export const themeBase = "/themes";
 export const providers = {claude: "Claude", codex: "Codex", agy: "AGY"};
 const avatarAssignments = {slots: new Map(), online: new Set()};
+let nestSlots = new Map();
 const variantListeners = new WeakMap();
 let onlineIds;
 let theme = "corvids-vibrant";
@@ -17,7 +18,59 @@ export function sessionPerson(session) {
 
 export function setPortraitTheme(selected) {
   theme = selected;
+  updateNestImages();
   updatePortraits();
+}
+
+// Rank the complete roster, before display sorting or filtering. Legacy
+// nodes with no recorded first heartbeat follow dated nodes in name order.
+export function assignNestSlots(nodes) {
+  const count = window.ROOKERY_THEMES["corvids-photo"].nests.length;
+  const first = n => Number.isFinite(n.first_heartbeat) ? n.first_heartbeat : Infinity;
+  const ordered = [...nodes].sort((a, b) => first(a) - first(b) ||
+    (a.node < b.node ? -1 : a.node > b.node ? 1 : 0));
+  return new Map(ordered.map((n, i) => [n.node, i % count]));
+}
+
+function updateNestImage(img) {
+  const slot = nestSlots.get(img.dataset.nest);
+  if (slot === undefined) {
+    img.hidden = true;
+    return;
+  }
+  const set = window.ROOKERY_THEMES[theme].nests ? theme : "corvids-photo";
+  const variant = window.ROOKERY_THEMES[set].nests[slot];
+  const base = themeBase + "/" + set + "/";
+  const file = "/nest-" + variant + ".webp";
+  const size = img.getAttribute("width");
+  const url = base + size + file;
+  if (img.getAttribute("src") !== url) {
+    if (size === "64") img.srcset = url + " 1x, " + base + "128" + file + " 2x";
+    img.src = url;
+  }
+  img.hidden = false;
+}
+
+function updateNestImages() {
+  for (const img of document.querySelectorAll("img[data-nest]")) updateNestImage(img);
+}
+
+export function setNestRoster(nodes) {
+  nestSlots = assignNestSlots(nodes);
+  updateNestImages();
+}
+
+export function nestPortrait(name, size = 64) {
+  const icon = document.createElement("span");
+  icon.className = "nest-icon";
+  icon.setAttribute("aria-hidden", "true");
+  const img = document.createElement("img");
+  img.alt = "";
+  img.dataset.nest = name;
+  img.width = img.height = size;
+  icon.append(img);
+  updateNestImage(img);
+  return icon;
 }
 
 function profileTarget(person) {

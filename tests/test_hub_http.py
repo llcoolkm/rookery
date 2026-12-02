@@ -277,6 +277,9 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
             ('/themes/badges/claude.svg', b'image/svg+xml', b'<svg'),
             ('/themes/corvids-vibrant/128/rook.webp', b'image/webp', b'RIFF'),
             ('/themes/emblems/64/unknown.webp', b'image/webp', b'RIFF'),
+            *[(f'/themes/{theme}/{size}/nest-{variant}.webp', b'image/webp', b'RIFF')
+              for theme in ('corvids-vibrant', 'corvids-photo') for size in (64, 128)
+              for variant in ('oak', 'pine', 'birch', 'elm', 'beech', 'chimney', 'ivy', 'poplar')],
         ]:
             with self.subTest(path=path):
                 self.assertEqual((await self.request(app=app, path=path, method='GET', auth=False,

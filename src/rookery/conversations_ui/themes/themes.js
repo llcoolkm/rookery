@@ -1,7 +1,8 @@
 // Rookery avatar themes (shape "square" = full-bleed rounded tile, otherwise round): 8 variants (chosen by hash of session id) + hub + unknown.
+const nestVariants = ["oak","pine","birch","elm","beech","chimney","ivy","poplar"];
 window.ROOKERY_THEMES = {
-  "corvids-vibrant": {label: "Corvids (plates)", ext: "webp", shape: "square", variants: ["rook","raven","crow","jackdaw","magpie","jay","chough","nutcracker"]},
-  "corvids-photo": {label: "Corvids (photo)", ext: "webp", shape: "square", variants: ["rook","raven","crow","jackdaw","magpie","jay","chough","nutcracker"]},
+  "corvids-vibrant": {label: "Corvids (plates)", nests: nestVariants, ext: "webp", shape: "square", variants: ["rook","raven","crow","jackdaw","magpie","jay","chough","nutcracker"]},
+  "corvids-photo": {label: "Corvids (photo)", nests: nestVariants, ext: "webp", shape: "square", variants: ["rook","raven","crow","jackdaw","magpie","jay","chough","nutcracker"]},
   robots:  {label: "Robots",  ext: "webp", shape: "square", variants: ["r1","r2","r3","r4","r5","r6","r7","r8"]},
   fruit:   {label: "Fruit",   ext: "webp", shape: "square", variants: ["lemon","plum","pear","cherry","kiwi","pomegranate","banana","blueberry"]},
   emblems: {label: "Emblems", ext: "webp",  variants: ["e1","e2","e3","e4","e5","e6","e7","e8"]},
