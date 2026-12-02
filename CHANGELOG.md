@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.12
+
+- The Eurasian jay portrait now plays a call recorded in Oslo by Ryan Hodnett.
+
 ## 0.4.11
 
 - Nests have individual portraits in the overview, filters and nest profile. Both Corvids themes have matching artwork. Other themes use the photo portraits.
