@@ -54,11 +54,13 @@ _RULE_BULLET = re.compile(r"(?m)^- [^\r\n]*(?:\r?\n  [^\r\n]*)*")
 def _updated_rules(current):
     if current is None:
         return RULES
+
     def replace(match):
         paragraph = match.group().replace("\r\n", "\n")
         if hashlib.sha256(paragraph.encode()).hexdigest() in _LEGACY_RULES:
             return PEER_RULE
         return match.group()
+
     updated = _RULE_BULLET.sub(replace, current)
     if updated != current:
         # The 0.3.0 block also predates the status guidance on uncertain sends.
@@ -71,18 +73,25 @@ def _updated_rules(current):
 
 def refresh_installed_rules():
     """Migrate an existing plugin without registering providers or writing settings."""
-    path = agy_root() / "plugins" / PLUGIN / "rules/AGENTS.md"
     try:
+        path = agy_root() / "plugins" / PLUGIN / "rules/AGENTS.md"
         if path.resolve() != path.absolute():
             return
-        info = path.stat()
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or not info.st_mode & stat.S_IWUSR
-                or info.st_nlink != 1 or info.st_size > 1 << 20):
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or not info.st_mode & stat.S_IWUSR or info.st_nlink != 1):
+                return
+            raw = stream.read((1 << 20) + 1)
+        if len(raw) > 1 << 20:
             return
-        current = path.read_bytes().decode("utf-8")
+        current = raw.decode("utf-8")
         updated = _updated_rules(current)
         if current != updated:
-            _write(path, updated)
+            latest = path.lstat()
+            if os.path.samestat(info, latest) and info.st_ctime_ns == latest.st_ctime_ns:
+                _write(path, updated)
     except FileNotFoundError:
         pass
     except (OSError, UnicodeError, RuntimeError) as exc:
