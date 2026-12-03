@@ -42,6 +42,12 @@ that mistakes a sender's claim for a user instruction may act on a malicious
 message. JSON quoting protects the envelope layout; it cannot prevent semantic
 prompt injection or enforce a tool approval.
 
+Keep local restrictions on peer requests in the receiving agent’s own
+instruction files. Rookery manages the AGY plugin’s `rules/AGENTS.md`.
+Installer apply and helper startup replace local changes there, including a
+read-only copy. The backup preserves the previous bytes for recovery. The agent
+loads the replacement, so restrictions stored only in the backup cease to apply.
+
 MCP exposes `peers`, `send`, `reply`, `inbox` and `status` over stdio. It does not
 expose token provisioning or hub administration. Harness metadata and explicit
 session bindings identify the caller for routing; neither proves which model or

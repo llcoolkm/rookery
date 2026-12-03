@@ -192,14 +192,41 @@ func (f *files) EnsurePrivate(ctx context.Context, path string, directory bool) 
 	return v.Close()
 }
 func (f *files) OpenNoFollow(ctx context.Context, root, name string, create bool) (platform.File, error) {
-	return f.open(ctx, root, name, create, true)
+	return f.open(ctx, root, name, create, true, false)
 }
 
 // OpenProviderRecord permits provider-readable records and private-group writes.
 func (f *files) OpenProviderRecord(ctx context.Context, root, name string) (platform.File, error) {
-	return f.open(ctx, root, name, false, false)
+	return f.open(ctx, root, name, false, false, false)
 }
-func (f *files) open(ctx context.Context, root, name string, create, private bool) (platform.File, error) {
+
+// Only the installed AGY guidance may have additional read bits. Ownership,
+// link count and private parent checks still apply; replacements are private.
+const managedRulesName = "rules/AGENTS.md"
+
+func (f *files) ReadAGYRules(ctx context.Context, root string) ([]byte, os.FileInfo, error) {
+	file, err := f.open(ctx, root, managedRulesName, false, true, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer file.Close()
+	info, err := file.(*verifiedFile).Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	data, err := io.ReadAll(file)
+	return data, info, err
+}
+
+func acceptableFile(st *syscall.Stat_t, private, managedRules bool) bool {
+	copy := *st
+	if managedRules {
+		copy.Mode &^= 0044
+	}
+	return copy.Mode&syscall.S_IFMT == syscall.S_IFREG && copy.Nlink == 1 && safeStat(&copy, private, false)
+}
+
+func (f *files) open(ctx context.Context, root, name string, create, private, managedRules bool) (platform.File, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -208,7 +235,7 @@ func (f *files) open(ctx context.Context, root, name string, create, private boo
 		return nil, e
 	}
 	defer syscall.Close(fd)
-	if create {
+	if create || managedRules {
 		var directory syscall.Stat_t
 		if syscall.Fstat(fd, &directory) != nil || !safeStat(&directory, true, true) {
 			return nil, errUnsafe
@@ -226,7 +253,7 @@ func (f *files) open(ctx context.Context, root, name string, create, private boo
 		return nil, errUnsafe
 	}
 	var st syscall.Stat_t
-	if syscall.Fstat(n, &st) != nil || st.Mode&syscall.S_IFMT != syscall.S_IFREG || !safeStat(&st, private, false) || st.Nlink != 1 {
+	if syscall.Fstat(n, &st) != nil || !acceptableFile(&st, private, managedRules) {
 		syscall.Close(n)
 		return nil, errUnsafe
 	}
@@ -237,6 +264,21 @@ func (f *files) open(ctx context.Context, root, name string, create, private boo
 	return v, nil
 }
 func (f *files) AtomicWrite(ctx context.Context, root, name string, data []byte) error {
+	return f.atomicWrite(ctx, root, name, data, nil)
+}
+
+func (f *files) WriteAGYRules(ctx context.Context, root string, data []byte, snapshot os.FileInfo) error {
+	if snapshot == nil {
+		return f.AtomicWriteExclusive(ctx, root, managedRulesName, data)
+	}
+	expected, ok := snapshot.Sys().(*syscall.Stat_t)
+	if !ok {
+		return errUnsafe
+	}
+	return f.atomicWrite(ctx, root, managedRulesName, data, expected)
+}
+
+func (f *files) atomicWrite(ctx context.Context, root, name string, data []byte, expected *syscall.Stat_t) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -258,7 +300,7 @@ func (f *files) AtomicWrite(ctx context.Context, root, name string, data []byte)
 		var st syscall.Stat_t
 		e = syscall.Fstat(old, &st)
 		syscall.Close(old)
-		if e != nil || st.Mode&syscall.S_IFMT != syscall.S_IFREG || !safeStat(&st, true, false) || st.Nlink != 1 {
+		if e != nil || !acceptableFile(&st, true, expected != nil) {
 			return errUnsafe
 		}
 	} else if e != syscall.ENOENT {
@@ -285,6 +327,23 @@ func (f *files) AtomicWrite(ctx context.Context, root, name string, data []byte)
 	}
 	if e != nil {
 		return errors.New("local storage unavailable")
+	}
+	// Compare the current directory entry with the version read for backup.
+	// An editor may have replaced or rewritten it without taking our lock.
+	if expected != nil {
+		n, err := syscall.Openat(fd, base, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			return err
+		}
+		var now syscall.Stat_t
+		err = syscall.Fstat(n, &now)
+		syscall.Close(n)
+		if err != nil {
+			return err
+		}
+		if expected.Dev != now.Dev || expected.Ino != now.Ino || expected.Ctim != now.Ctim || expected.Size != now.Size {
+			return errors.New("managed rules changed during refresh")
+		}
 	}
 	if e = syscall.Renameat(fd, tmp, fd, base); e != nil {
 		return errors.New("local storage unavailable")

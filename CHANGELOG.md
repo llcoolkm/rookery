@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.14
+
+- **Breaking for customized AGY plugin rules.** Before upgrading, move local
+  policy from the Rookery plugin’s `rules/AGENTS.md` into the agent’s own
+  instruction files. Installer apply and helper startup back up any differing
+  file, including read-only files, and replace it with the shipped rules.
+  The warning gives the original and backup paths. Local rules in the backup
+  no longer apply.
+
 ## 0.4.13
 
 - Native deliveries identify the sender and message kind in their header. The receiving session applies its configured instructions and permissions.

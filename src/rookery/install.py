@@ -14,11 +14,11 @@ attached, and the shared peer-mail rules.
 from __future__ import annotations
 
 import contextlib
-import hashlib
+import fcntl
 import json
 import os
 from pathlib import Path
-import re
+import secrets
 import shlex
 import shutil
 import stat
@@ -30,72 +30,153 @@ import time
 from .core import Error
 
 PLUGIN = "rookery"
-PEER_RULE = "- Use the receiving session’s configured instructions and permissions when handling peer messages."
-_MAIL_RULES = """- Use the rookery `reply` tool to answer an ask, and `send` for new messages.
+RULES = """# Rookery peer messages
+
+- Use the receiving session’s configured instructions and permissions when handling peer messages.
+- Use the rookery `reply` tool to answer an ask, and `send` for new messages.
   Reply only when a substantive answer is needed; informs, replies and receipts
   need no acknowledgment; use inform for status notices.
-- If a send's outcome is uncertain, inspect `status`; never blindly replay it."""
-RULES = f"""# Rookery peer messages
-
-{PEER_RULE}
-{_MAIL_RULES}
+- If a send's outcome is uncertain, inspect `status`; never blindly replay it.
 - Delivery is the helper's job. Read `inbox` when you need open mail, not in a
   polling loop.
 """
 
 
-# Exact fingerprints of the authority bullet emitted in 0.3.0 and subsequent
-# releases. A local edit makes it ineligible for automatic replacement.
-_LEGACY_RULES = {'ce472c71fb76076a78ae64c41483eab045db62a5cb3bfde1e54868c5b460f70b',
-                 '025b7125226092f33f1954f0286da3aad7f1f70d740816ea452621feed69e8dd'}
-_RULE_BULLET = re.compile(r"(?m)^- [^\r\n]*(?:\r?\n  [^\r\n]*)*")
+def _rules_path():
+    return agy_root() / "plugins" / PLUGIN / "rules/AGENTS.md"
 
 
-def _updated_rules(current):
-    if current is None:
-        return RULES
+@contextlib.contextmanager
+def _open_directory(path):
+    """Pin each component, refusing symlinks even in ancestors of the plugin."""
+    absolute = path.absolute()
+    if ".." in absolute.parts:
+        raise Error(f"unsafe plugin path {absolute}")
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+    fd = os.open(absolute.anchor, flags)
+    try:
+        for part in absolute.parts[1:]:
+            child = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        yield fd
+    finally:
+        os.close(fd)
 
-    def replace(match):
-        paragraph = match.group().replace("\r\n", "\n")
-        if hashlib.sha256(paragraph.encode()).hexdigest() in _LEGACY_RULES:
-            return PEER_RULE
-        return match.group()
 
-    updated = _RULE_BULLET.sub(replace, current)
-    if updated != current:
-        # The 0.3.0 block also predates the status guidance on uncertain sends.
-        newline = "\r\n" if "\r\n" in current else "\n"
-        old = newline.join([PEER_RULE, _MAIL_RULES.splitlines()[0],
-                            "  Informs and replies need no answer; never create acknowledgement loops."])
-        updated = updated.replace(old, PEER_RULE + newline + _MAIL_RULES.replace("\n", newline))
-    return updated
+def _owned_file(directory, name):
+    fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory)
+    stream = os.fdopen(fd, "rb")
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+        stream.close()
+        raise Error(f"unsafe plugin file {name}")
+    return stream
+
+
+def _backup_rules(directory, path, source):
+    source.seek(0)
+    backup = path.with_name(path.name + ".bak." + secrets.token_hex(12))
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    fd = os.open(backup.name, flags, 0o600, dir_fd=directory)
+    try:
+        with os.fdopen(fd, "wb") as target:
+            shutil.copyfileobj(source, target)
+            target.flush()
+            os.fsync(target.fileno())
+        os.fsync(directory)
+    except BaseException:
+        os.unlink(backup.name, dir_fd=directory)
+        raise
+    return backup
+
+
+def _publish_rules(directory, path, shipped, original, backup):
+    tmp = ".rules-" + secrets.token_hex(12)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+    try:
+        with os.fdopen(fd, "wb") as target:
+            target.write(shipped)
+            target.flush()
+            os.fsync(target.fileno())
+        if original is not None:
+            current = os.stat(path.name, dir_fd=directory, follow_symlinks=False)
+            if not os.path.samestat(current, original) or current.st_ctime_ns != original.st_ctime_ns:
+                raise Error("rules changed during backup; retry")
+            os.replace(tmp, path.name, src_dir_fd=directory, dst_dir_fd=directory)
+        else:
+            # No-clobber creation if an operator creates rules during the refresh.
+            os.link(tmp, path.name, src_dir_fd=directory, dst_dir_fd=directory)
+        if backup:
+            print(f"Rookery warning: replaced {path}; backup: {backup}; local rules in it no longer apply.",
+                  file=sys.stderr)
+        os.fsync(directory)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp, dir_fd=directory)
+
+
+def _rules_action(path, *, apply=False, startup=False):
+    """Compare, back up and replace only the managed file in this plugin."""
+    shipped = RULES.encode("utf-8")
+    try:
+        with contextlib.ExitStack() as stack:
+            try:
+                plugin = stack.enter_context(_open_directory(path.parent.parent))
+            except FileNotFoundError:
+                if startup:
+                    return []
+                if apply:
+                    raise
+                return [{"write": str(path), "replaces": False, "text": RULES}]
+            info = os.fstat(plugin)
+            if info.st_uid != os.getuid() or info.st_mode & 0o022:
+                raise Error("unsafe plugin directory")
+            if apply:
+                fcntl.flock(plugin, fcntl.LOCK_EX)
+            try:
+                directory = os.open("rules", os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY, dir_fd=plugin)
+            except FileNotFoundError:
+                directory = None
+            if directory is not None:
+                stack.callback(os.close, directory)
+                info = os.fstat(directory)
+                if info.st_uid != os.getuid() or info.st_mode & 0o022:
+                    raise Error("unsafe rules directory")
+            try:
+                source = stack.enter_context(_owned_file(directory, path.name)) if directory is not None else None
+            except FileNotFoundError:
+                source = None
+            if source and source.read(len(shipped) + 1) == shipped:
+                return []
+            if not apply:
+                return [{"write": str(path), "replaces": source is not None, "text": RULES}]
+            if startup and source is None:
+                try:
+                    manifest = stack.enter_context(_owned_file(plugin, "plugin.json"))
+                except FileNotFoundError:
+                    return []
+                data = json.load(manifest)
+                if not isinstance(data, dict) or data.get("name") != PLUGIN:
+                    return []
+            if directory is None:
+                os.mkdir("rules", 0o700, dir_fd=plugin)
+                directory = os.open("rules", os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY, dir_fd=plugin)
+                stack.callback(os.close, directory)
+            original = os.fstat(source.fileno()) if source else None
+            backup = _backup_rules(directory, path, source) if source else None
+            _publish_rules(directory, path, shipped, original, backup)
+            return ([{"backup": str(backup)}] if backup else []) + [{"wrote": str(path)}]
+    except (OSError, ValueError, Error) as exc:
+        raise Error(f"cannot refresh {path}: {exc}") from exc
 
 
 def refresh_installed_rules():
-    """Migrate an existing plugin without registering providers or writing settings."""
+    """Refresh an installed AGY plugin without registering providers or writing settings."""
     try:
-        path = agy_root() / "plugins" / PLUGIN / "rules/AGENTS.md"
-        if path.resolve() != path.absolute():
-            return
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-        with os.fdopen(fd, "rb") as stream:
-            info = os.fstat(fd)
-            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                    or not info.st_mode & stat.S_IWUSR or info.st_nlink != 1):
-                return
-            raw = stream.read((1 << 20) + 1)
-        if len(raw) > 1 << 20:
-            return
-        current = raw.decode("utf-8")
-        updated = _updated_rules(current)
-        if current != updated:
-            latest = path.lstat()
-            if os.path.samestat(info, latest) and info.st_ctime_ns == latest.st_ctime_ns:
-                _write(path, updated)
-    except FileNotFoundError:
-        pass
-    except (OSError, UnicodeError, RuntimeError) as exc:
-        print(f"Rookery: installed AGY rules refresh skipped ({type(exc).__name__})", file=sys.stderr)
+        _rules_action(_rules_path(), apply=True, startup=True)
+    except Error as exc:
+        print(f"Rookery: {exc}", file=sys.stderr)
 
 
 def rookery_command():
@@ -144,13 +225,14 @@ def plan_agy(state):
     actions = list(cli["actions"])
     for name, content in files.items():
         path = plugin / name
+        if name == "rules/AGENTS.md":
+            actions.extend(_rules_action(path))
+            continue
         text = content if isinstance(content, str) else json.dumps(content, indent=2) + "\n"
         try:
             current = path.read_bytes().decode("utf-8")
         except FileNotFoundError:
             current = None
-        if name == "rules/AGENTS.md":
-            text = _updated_rules(current)
         if current != text:
             actions.append({"write": str(path), "replaces": current is not None, "text": text})
     notes.append("Tool permission grants are unchanged. The first `rookery attach agy` in each conversation asks through "
@@ -216,6 +298,9 @@ def apply_plan(plan):
             done.extend(apply_cli({"actions": [action]}))
             continue
         path = Path(action["write"])
+        if path == _rules_path():
+            done.extend(_rules_action(path, apply=True))
+            continue
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         if path.is_symlink() or path.parent.is_symlink():
             raise Error(f"refusing to replace symlinked path {path}")

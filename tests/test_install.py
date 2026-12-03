@@ -1,4 +1,5 @@
 """Installer: plans by default, backs up on apply, never touches permissions."""
+import contextlib
 import io
 import json
 import os
@@ -79,35 +80,70 @@ class AgyPluginTests(unittest.TestCase):
         self.assertEqual(len(backups), 1)
         self.assertEqual(Path(backups[0]).read_text(), '{"name": "edited"}')
 
-    def test_refresh_migrates_generated_bullets_only(self):
+    def test_managed_rules_replace_and_back_up_every_changed_file(self):
         path = self.plugin("rules/AGENTS.md")
-        install.refresh_installed_rules()
-        self.assertFalse(path.parent.exists())
         install.install("agy", self.state, apply=True)
-        for version in ("python", "python-0.3.0"):
-            legacy = (Path(__file__).parent / "fixtures/installed-rules" / (version + ".md")).read_text()
-            for installed in (True, False):
-                original = ("Local preface\n" + legacy + "Local policy.\n").replace("\n", "\r\n")
-                path.write_bytes(original.encode())
-                if installed:
-                    install.install("agy", self.state, apply=True)
-                else:
-                    install.refresh_installed_rules()
-                expected = ("Local preface\n" + install.RULES + "Local policy.\n").replace("\n", "\r\n")
-                self.assertEqual(path.read_bytes(), expected.encode())
-                self.assertEqual(install.install("agy", self.state)["actions"], [])
-        path.write_text("A local replacement for the plugin rules.")
-        install.install("agy", self.state, apply=True)
-        self.assertEqual(path.read_text(), "A local replacement for the plugin rules.")
+        for startup in (False, True):
+            for original, mode in ((install.RULES.encode() + b"local\r\n", 0o600),
+                                   (b"completely local", 0o600), (b"read only", 0o400),
+                                   (b"\xff\x00" + b"x" * (2 << 20), 0o600), (b"", 0o600)):
+                with self.subTest(startup=startup, size=len(original), mode=mode):
+                    path.write_bytes(original)
+                    path.chmod(mode)
+                    before = set(path.parent.glob("AGENTS.md.bak.*"))
+                    with contextlib.redirect_stderr(io.StringIO()) as log:
+                        if startup:
+                            install.refresh_installed_rules()
+                        else:
+                            install.install("agy", self.state, apply=True)
+                    self.assertEqual(path.read_bytes(), install.RULES.encode("utf-8"))
+                    backup, = set(path.parent.glob("AGENTS.md.bak.*")) - before
+                    self.assertEqual(backup.read_bytes(), original)
+                    self.assertEqual(backup.stat().st_mode & 0o077, 0)
+                    for text in (str(path), str(backup), "local rules in it no longer apply"):
+                        self.assertIn(text, log.getvalue())
+                    with contextlib.redirect_stderr(io.StringIO()) as quiet:
+                        install.refresh_installed_rules()
+                        self.assertFalse(install.install("agy", self.state, apply=True)["done"])
+                    self.assertEqual(quiet.getvalue(), "")
+                    self.assertEqual(set(path.parent.glob("AGENTS.md.bak.*")), before | {backup})
 
-    def test_startup_refresh_skips_read_only_rules(self):
+    def test_startup_creates_rules_only_for_existing_plugin(self):
         path = self.plugin("rules/AGENTS.md")
-        path.parent.mkdir(parents=True)
-        legacy = (Path(__file__).parent / "fixtures/installed-rules/python.md").read_bytes()
-        path.write_bytes(legacy)
-        path.chmod(0o400)
-        install.refresh_installed_rules()
-        self.assertEqual(path.read_bytes(), legacy)
+        with contextlib.redirect_stderr(io.StringIO()) as log:
+            install.refresh_installed_rules()
+            self.assertFalse(self.plugin("").exists())
+            install.install("agy", self.state, apply=True)
+            path.unlink()
+            path.parent.rmdir()
+            install.refresh_installed_rules()
+        self.assertEqual(path.read_bytes(), install.RULES.encode())
+        self.assertEqual(log.getvalue(), "")
+        self.assertFalse(list(path.parent.glob("*.bak.*")))
+
+    def test_rules_refresh_refuses_symlink_and_reports_backup_failure(self):
+        path = self.plugin("rules/AGENTS.md")
+        self.plugin("").mkdir(parents=True, mode=0o700)
+        path.parent.mkdir(mode=0o700)
+        policy = self.root / "user-policy.md"
+        policy.write_bytes(b"local policy")
+        path.symlink_to(policy)
+        with contextlib.redirect_stderr(io.StringIO()) as log:
+            install.refresh_installed_rules()
+        self.assertIn(str(path), log.getvalue())
+        self.assertEqual(policy.read_bytes(), b"local policy")
+        self.assertTrue(path.is_symlink())
+        with self.assertRaisesRegex(Error, "AGENTS.md"):
+            install.install("agy", self.state, apply=True)
+        path.unlink()
+        path.write_bytes(b"local")
+        with patch.object(install.shutil, "copyfileobj", side_effect=OSError("backup failed")):
+            with contextlib.redirect_stderr(io.StringIO()) as log:
+                install.refresh_installed_rules()
+        self.assertIn(str(path), log.getvalue())
+        self.assertIn("backup failed", log.getvalue())
+        self.assertNotIn("no longer apply", log.getvalue())
+        self.assertEqual(path.read_bytes(), b"local")
 
     def test_plan_carries_read_only_grant_migration_note(self):
         home = Path(self.tmp.name) / 'home'
@@ -131,14 +167,14 @@ class AgyPluginTests(unittest.TestCase):
             self.assertNotIn(forbidden, text)
 
     def test_stale_plugin_mcp_config_is_reported_not_deleted(self):
-        self.plugin('').mkdir(parents=True)
+        self.plugin('').mkdir(parents=True, mode=0o700)
         self.plugin('mcp_config.json').write_text('{}')
         result = install.install('agy', self.state, apply=True)
         self.assertTrue(self.plugin('mcp_config.json').exists())
         self.assertTrue(any('duplicates the MCP server' in note for note in result['notes']))
 
     def test_symlinked_target_is_refused(self):
-        self.plugin('').mkdir(parents=True)
+        self.plugin('').mkdir(parents=True, mode=0o700)
         os.symlink('/etc/hostname', self.plugin('plugin.json'))
         with self.assertRaises(Error):
             install.install('agy', self.state, apply=True)

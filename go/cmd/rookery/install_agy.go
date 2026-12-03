@@ -5,12 +5,12 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -67,20 +67,9 @@ func agyPluginFiles(self, root string) []agyPluginFile {
 
 const rulesPath = "rules/AGENTS.md"
 
-// Match the exact previously shipped bullet; leave every other byte in place.
-func updatedAGYRules(current []byte) []byte {
-	if current == nil {
-		return []byte(agyPluginRules)
-	}
-	lines := bytes.SplitAfter(current, []byte("\n"))
-	for i, line := range lines {
-		text := bytes.TrimRight(line, "\r\n")
-		sum := sha256.Sum256(text)
-		if hex.EncodeToString(sum[:]) == "add7881f2b62fd5d3e2d89b8528d15ade81b42369fbd69a6092875da2bcf466d" {
-			lines[i] = append([]byte(peerRule), line[len(text):]...)
-		}
-	}
-	return bytes.Join(lines, nil)
+type managedRulesFiles interface {
+	ReadAGYRules(context.Context, string) ([]byte, os.FileInfo, error)
+	WriteAGYRules(context.Context, string, []byte, os.FileInfo) error
 }
 
 func refreshInstalledAGYRules(ctx context.Context, h platform.Host) error {
@@ -91,38 +80,96 @@ func refreshInstalledAGYRules(ctx context.Context, h platform.Host) error {
 	if err != nil {
 		return err
 	}
-	info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rulesPath)))
-	if errors.Is(err, fs.ErrNotExist) {
+	path := filepath.Join(root, rulesPath)
+	if _, err := os.Lstat(root); errors.Is(err, fs.ErrNotExist) {
 		return nil
+	}
+	if err := h.Files.EnsurePrivate(ctx, root, true); err != nil {
+		return fmt.Errorf("refresh %s: %w", path, err)
+	}
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		manifest, err := agyPluginRead(ctx, h, root, "plugin.json")
+		if err != nil {
+			return err
+		}
+		var plugin struct{ Name string }
+		if json.Unmarshal(manifest, &plugin) != nil || plugin.Name != "rookery-go" {
+			return nil
+		}
+	}
+	_, err = applyAGYRules(ctx, h, root)
+	return err
+}
+
+func applyAGYRules(ctx context.Context, h platform.Host, root string) ([]any, error) {
+	path := filepath.Join(root, rulesPath)
+	lock, err := h.Files.AdvisoryLock(ctx, root, ".rules.lock", true)
+	if err != nil {
+		return nil, fmt.Errorf("lock for %s: %w", path, err)
+	}
+	defer lock.Close()
+	current, snapshot, err := readManagedRules(ctx, h, root)
+	if err != nil || bytes.Equal(current, []byte(agyPluginRules)) {
+		return nil, err
+	}
+	if _, err := h.Files.PrivateState(ctx, filepath.Dir(path)); err != nil {
+		return nil, fmt.Errorf("prepare directory for %s: %w", path, err)
+	}
+	files, ok := h.Files.(managedRulesFiles)
+	if !ok {
+		return nil, fmt.Errorf("cannot write %s: managed rules access unavailable", path)
+	}
+	var done []any
+	var backup string
+	if current != nil {
+		name, err := agyPluginBackup(ctx, h, root, rulesPath, current)
+		if err != nil {
+			return nil, fmt.Errorf("back up %s: %w", path, err)
+		}
+		backup = filepath.Join(root, name)
+		done = append(done, map[string]any{"backup": backup})
+	}
+	err = files.WriteAGYRules(ctx, root, []byte(agyPluginRules), snapshot)
+	if backup != "" && (err == nil || errors.Is(err, platform.ErrCommittedNotDurable)) {
+		log.Printf("warning: replaced %s. Backup: %s. Local rules in it no longer apply.", path, backup)
 	}
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("write %s: %w", path, err)
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0200 == 0 {
-		return nil
+	return append(done, map[string]any{"wrote": path}), nil
+}
+
+func readManagedRules(ctx context.Context, h platform.Host, root string) ([]byte, os.FileInfo, error) {
+	path := filepath.Join(root, rulesPath)
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil
 	}
-	current, err := agyPluginRead(ctx, h, root, rulesPath)
-	if err != nil || current == nil {
-		return err
+	files, ok := h.Files.(managedRulesFiles)
+	if !ok {
+		return nil, nil, fmt.Errorf("read %s: managed rules access unavailable", path)
 	}
-	updated := updatedAGYRules(current)
-	if bytes.Equal(updated, current) {
-		return nil
+	data, snapshot, err := files.ReadAGYRules(ctx, root)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	return h.Files.AtomicWrite(ctx, root, rulesPath, updated)
+	return data, snapshot, nil
 }
 
 func agyPluginRead(ctx context.Context, h platform.Host, root, name string) ([]byte, error) {
+	if name == rulesPath {
+		b, _, err := readManagedRules(ctx, h, root)
+		return b, err
+	}
 	// Lstat distinguishes an absent ancestor from an invalid existing object;
 	// actual bytes are always read through the platform no-follow boundary.
 	if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(name))); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	} else if err != nil {
-		return nil, errors.New("AGY plugin file unavailable")
+		return nil, fmt.Errorf("read %s: %w", filepath.Join(root, name), err)
 	}
 	f, err := h.Files.OpenNoFollow(ctx, root, name, false)
 	if err != nil {
-		return nil, errors.New("AGY plugin file is unsafe or unavailable")
+		return nil, fmt.Errorf("read %s: %w", filepath.Join(root, name), err)
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, (1<<20)+1))
@@ -142,13 +189,13 @@ func agyPluginBackup(ctx context.Context, h platform.Host, root, name string, b 
 	for range 10 {
 		id, err := core.NewRequestID(time.Now())
 		if err != nil {
-			return "", errors.New("AGY plugin backup failed")
+			return "", err
 		}
 		backup := name + ".bak." + id
 		if err = exclusive.AtomicWriteExclusive(ctx, root, backup, b); errors.Is(err, fs.ErrExist) {
 			continue
 		} else if err != nil {
-			return "", errors.New("AGY plugin backup failed")
+			return "", fmt.Errorf("create %s: %w", filepath.Join(root, backup), err)
 		}
 		return backup, nil
 	}
@@ -200,9 +247,6 @@ func installAGYWith(ctx context.Context, h platform.Host, root string, a argumen
 		if err != nil {
 			return nil, err
 		}
-		if file.name == rulesPath {
-			file.body = updatedAGYRules(current)
-		}
 		if !bytes.Equal(current, file.body) {
 			actions = append(actions, map[string]any{"write": filepath.Join(plugin, filepath.FromSlash(file.name)), "replaces": current != nil, "text": string(file.body)})
 		}
@@ -234,12 +278,17 @@ func installAGYWith(ctx context.Context, h platform.Host, root string, a argumen
 		done = append(done, map[string]any{"ran": append([]string{exe}, argv...)})
 	}
 	for _, file := range files {
+		if file.name == rulesPath {
+			changes, err := applyAGYRules(ctx, h, plugin)
+			if err != nil {
+				return nil, err
+			}
+			done = append(done, changes...)
+			continue
+		}
 		current, err := agyPluginRead(ctx, h, plugin, file.name)
 		if err != nil {
 			return nil, err
-		}
-		if file.name == rulesPath {
-			file.body = updatedAGYRules(current)
 		}
 		if bytes.Equal(current, file.body) {
 			continue
