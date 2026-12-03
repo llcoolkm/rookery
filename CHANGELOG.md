@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.16
+
+- The dashboard can use a loopback-only upstream behind an authenticating reverse proxy for single sign-on. Existing password-based deployments keep their current configuration.
+
 ## 0.4.15
 
 - The installer and helper report the path when they update the AGY plugin rules.

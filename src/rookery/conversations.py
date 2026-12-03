@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import binascii
+import ipaddress
 import re
 import time
 from pathlib import Path
@@ -328,7 +329,20 @@ def _host_allowed(value, hosts):
     return name in hosts and (not port or (port.isdigit() and len(port) <= 5))
 
 
-def create_conversations_app(hub, password_hashes, hosts=()):
+def numeric_loopback(host):
+    if not isinstance(host, str) or "%" in host:
+        return False
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def create_conversations_app(hub, password_hashes=None, hosts=(), *, auth_proxy=False):
+    if auth_proxy == (password_hashes is not None):
+        raise Error("select exactly one dashboard authentication mode")
+    if password_hashes is not None:
+        password_hashes = Path(password_hashes)
     hosts = frozenset(host.lower().encode("ascii") for host in hosts)
     assets_dir = Path(__file__).with_name("conversations_ui")
     assets = {path: ((assets_dir / name).read_bytes(), mime) for path, (name, mime) in ASSETS.items()}
@@ -339,7 +353,6 @@ def create_conversations_app(hub, password_hashes, hosts=()):
     for badge in (*PROVIDERS, "unknown"):
         path = f"themes/badges/{badge}.svg"
         assets["/" + path] = ((assets_dir / path).read_bytes(), b"image/svg+xml")
-    password_hashes = Path(password_hashes)
 
     async def app(scope, receive, send):
         if scope["type"] != "http":
@@ -367,11 +380,26 @@ def create_conversations_app(hub, password_hashes, hosts=()):
         if len(requested) != 1 or not _host_allowed(requested[0], hosts):
             await respond(400, {"error": "host not allowed"})
             return
+        if auth_proxy:
+            # Uvicorn runs this listener with proxy_headers=False, so client
+            # is the TCP peer, independent of all headers supplied by the proxy.
+            peer = scope.get("client")
+            if not isinstance(peer, (tuple, list)) or len(peer) != 2 or not numeric_loopback(peer[0]):
+                await respond(403, {"error": "loopback proxy required"})
+                return
         sites = [value for key, value in headers if key == b"sec-fetch-site"]
         if sites and sites not in ([b"same-origin"], [b"none"]):
+            if (auth_proxy and sites == [b"cross-site"]
+                    and scope.get("method") == "GET" and scope["path"] == "/"
+                    and [v for k, v in headers if k == b"sec-fetch-mode"] == [b"navigate"]
+                    and [v for k, v in headers if k == b"sec-fetch-dest"] == [b"document"]):
+                # The proxy completed login. The landing document is a bundled
+                # static file; subsequent requests for viewer data are same-origin.
+                await respond(200, *assets["/"])
+                return
             await respond(403, {"error": "cross-origin request refused"})
             return
-        if not _authorized(headers, password_hashes):
+        if not auth_proxy and not _authorized(headers, password_hashes):
             await respond(401, {"error": "authentication required"},
                           extra=[(b"www-authenticate", b'Basic realm="Rookery Conversations"')])
             return

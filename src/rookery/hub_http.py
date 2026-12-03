@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .conversations import create_conversations_app
+from .conversations import create_conversations_app, numeric_loopback
 from .core import Error
 from .hub import Hub, create_app, read_hash_file
 
@@ -57,7 +57,10 @@ def add_parser(sub):
     serve.add_argument('--conversations-host', action='append', default=[], metavar='NAME',
                        help='host name the dashboard answers to behind a reverse proxy; repeatable, '
                             'required when the dashboard listens beyond loopback')
-    serve.add_argument('--conversations-password-hash-file', type=Path,
+    viewer_auth = serve.add_mutually_exclusive_group()
+    viewer_auth.add_argument('--conversations-auth-proxy', action='store_true',
+                             help='delegate dashboard authentication to a same-loopback reverse proxy')
+    viewer_auth.add_argument('--conversations-password-hash-file', type=Path,
                        help='private JSON file mapping viewer to its password hash')
     serve.add_argument('--max-bytes', type=int, default=100_000_000)
     serve.add_argument('--pending-limit', type=int, default=1000)
@@ -76,24 +79,30 @@ async def serve(args):
     viewer_hosts = list(getattr(args, 'conversations_host', None) or [])
     if viewer_hosts and not args.conversations_listen:
         raise Error('conversations host requires the conversations listener')
+    auth_proxy = getattr(args, 'conversations_auth_proxy', False)
+    if auth_proxy and (args.conversations_password_hash_file or not args.conversations_listen):
+        raise Error('proxy authentication requires a conversations listener and excludes the password hash file')
     if args.conversations_listen or args.conversations_password_hash_file:
-        if not args.conversations_listen or not args.conversations_password_hash_file:
-            raise Error('conversations listener and password hash file must be supplied together')
+        if not args.conversations_listen or not (args.conversations_password_hash_file or auth_proxy):
+            raise Error('conversations listener requires a password hash file or proxy authentication')
         viewer = listener(args.conversations_listen)
         if viewer[1] == 0 or viewer[1] in {public[1], internal[1]}:
             raise Error('conversations requires a distinct port')
         if any(not HOST_NAME.fullmatch(name) for name in viewer_hosts):
             raise Error('conversations host must be a plain DNS name without port')
-        if viewer[0] not in {'127.0.0.1', '::1'} and not viewer_hosts:
+        if auth_proxy and not numeric_loopback(viewer[0]):
+            raise Error('proxy authentication requires a numeric loopback listener')
+        if not auth_proxy and viewer[0] not in {'127.0.0.1', '::1'} and not viewer_hosts:
             raise Error('conversations beyond loopback requires --conversations-host')
-        try:
-            hashes = read_hash_file(args.conversations_password_hash_file)
-        except Error as exc:
-            raise Error(f'conversations password {exc}') from None
-        if 'viewer' not in hashes:
-            raise Error('conversations password hash file has no viewer entry')
-        if list(hashes.values()).count(hashes['viewer']) != 1:
-            raise Error('conversations password hash file has a duplicate viewer hash')
+        if not auth_proxy:
+            try:
+                hashes = read_hash_file(args.conversations_password_hash_file)
+            except Error as exc:
+                raise Error(f'conversations password {exc}') from None
+            if 'viewer' not in hashes:
+                raise Error('conversations password hash file has no viewer entry')
+            if list(hashes.values()).count(hashes['viewer']) != 1:
+                raise Error('conversations password hash file has a duplicate viewer hash')
     if public == internal or args.snapshot_interval < 1 or not 1 <= args.snapshot_keep <= 3:
         raise Error('listeners must differ; snapshot interval >=1 and keep=1..3')
     tokens = Path(args.tokens)
@@ -119,7 +128,8 @@ async def serve(args):
                                     server_header=False, proxy_headers=False))
                for (host, port), private in ((public, False), (internal, True))]
     if viewer:
-        servers.append(Server(uvicorn.Config(create_conversations_app(hub, args.conversations_password_hash_file, viewer_hosts),
+        servers.append(Server(uvicorn.Config(create_conversations_app(hub, args.conversations_password_hash_file, viewer_hosts,
+                                                                     auth_proxy=auth_proxy),
                                               host=viewer[0], port=viewer[1], workers=1, access_log=False,
                                               timeout_graceful_shutdown=15, server_header=False,
                                               proxy_headers=False, lifespan='off', ws='none')))

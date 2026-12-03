@@ -37,11 +37,13 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
         self.app = create_app(self.hub, self.tokens)
         self.internal = create_app(self.hub, self.tokens, internal=True)
 
-    async def request(self, value=None, *, raw=None, token=None, auth=True, duplicate=False, path='/v2/rpc', method='POST', app=None, query=b'', extra_headers=()):
+    async def request(self, value=None, *, raw=None, token=None, auth=True, duplicate=False, path='/v2/rpc', method='POST', app=None, query=b'', extra_headers=(), client=None):
         headers = [(b'authorization', ('Bearer ' + (token or self.token)).encode())] if auth else []
         if duplicate:
             headers += headers
         scope = dict(type='http', method=method, path=path, headers=headers + list(extra_headers), query_string=query)
+        if client is not None:
+            scope['client'] = client
         body = raw if raw is not None else json.dumps(value or {}).encode()
         received, output = False, []
         async def receive():
@@ -326,6 +328,74 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await code(proxied, host), 200)
         for host in (b'evil.example.org', b'dash.example.org.evil.test', b'dash.example.org:x', b'xdash.example.org'):
             self.assertEqual(await code(proxied, host), 400)
+
+    async def test_proxy_mode_uses_only_numeric_loopback_peers_and_keeps_browser_gates(self):
+        app = create_conversations_app(self.hub, hosts=["dash.example.org"], auth_proxy=True)
+        host = (b"host", b"dash.example.org")
+        forged = ((b"x-forwarded-for", b"127.0.0.1"), (b"forwarded", b"for=127.0.0.1"),
+                  (b"x-auth-request-user", b"viewer"), (b"x-forwarded-host", b"dash.example.org"))
+
+        async def code(peer, headers=(host,), path="/sessions", method="GET"):
+            return (await self.request(app=app, auth=False, path=path, method=method,
+                                       extra_headers=headers, client=peer))[0]
+
+        for peer in [None, (), "127.0.0.1", ("localhost", 123), ("203.0.113.1", 123), ("2001:db8::1", 123)]:
+            with self.subTest(peer=peer):
+                self.assertEqual(await code(peer, (host, *forged)), 403)
+        for peer in [("127.0.0.1", 123), ("127.0.0.2", 123), ("::1", 123)]:
+            self.assertEqual(await code(peer, (host, (b"x-forwarded-for", b"203.0.113.1"))), 200)
+            self.assertEqual(await code(peer, ((b"host", b"elsewhere.example.org"), *forged)), 400)
+            self.assertEqual(await code(peer, (host, (b"sec-fetch-site", b"cross-site"))), 403)
+            self.assertEqual(await code(peer, method="POST"), 405)
+            self.assertEqual(await code(peer, path="/oauth2/callback"), 404)
+        for kwargs in [{}, {"auth_proxy":True, "password_hashes":self.tokens}]:
+            with self.assertRaisesRegex(Error, "exactly one"):
+                create_conversations_app(self.hub, **kwargs)
+
+    async def test_proxy_cross_site_callback_lands_only_on_static_document(self):
+        app = create_conversations_app(self.hub, auth_proxy=True)
+        host = (b"host", b"localhost")
+        site = (b"sec-fetch-site", b"cross-site")
+        mode = (b"sec-fetch-mode", b"navigate")
+        dest = (b"sec-fetch-dest", b"document")
+        navigation = [host, site, mode, dest]
+
+        async def request(headers=navigation, path="/", peer="127.0.0.1", method="GET", viewer=app):
+            return await self.request(app=viewer, auth=False, path=path, method=method,
+                                      client=(peer, 123), extra_headers=headers)
+
+        status, body = await request()
+        self.assertEqual(status, 200)
+        from rookery import conversations
+        self.assertEqual(body, Path(conversations.__file__).with_name("conversations_ui").joinpath("index.html").read_bytes())
+        self.assertEqual(self.response_headers[b"cache-control"], b"no-store")
+        for path in ["/sessions", "/api/nests", "/api/conversations", "/app.js", "/oauth2/callback"]:
+            self.assertEqual((await request(path=path))[0], 403)
+        for headers in ([host, site, mode], [host, site, dest], [host, site, mode, (dest[0], b"iframe")],
+                        [host, site, (mode[0], b"cors"), dest], [host, (site[0], b"same-site"), mode, dest],
+                        navigation + [mode], navigation + [dest], navigation + [site]):
+            self.assertEqual((await request(headers))[0], 403)
+        self.assertEqual((await request(method="POST"))[0], 403)
+        self.assertEqual((await request(peer="192.0.2.1"))[0], 403)
+        self.assertEqual((await request([(b"host", b"example.org"), site, mode, dest]))[0], 400)
+        self.assertEqual((await request(viewer=create_conversations_app(self.hub, self.tokens)))[0], 403)
+
+    async def test_proxy_config_requires_numeric_loopback_and_one_auth_method(self):
+        base = dict(listen="127.0.0.1:8787", metrics_listen="127.0.0.1:8788", conversations_host=[],
+                    db=self.root / "not-created.sqlite3", tokens=self.tokens)
+        for listen, proxy, hashes, error in [
+            (None, True, None, "requires a conversations listener"),
+            ("127.0.0.1:8789", True, self.tokens, "excludes the password"),
+            ("127.0.0.1:8789", False, None, "requires a password"),
+            ("localhost:8789", True, None, "numeric loopback"),
+            ("0.0.0.0:8789", True, None, "numeric loopback"),
+            ("[::]:8789", True, None, "numeric loopback"),
+            ("192.0.2.1:8789", True, None, "numeric loopback"),
+        ]:
+            with self.subTest(listen=listen, proxy=proxy), self.assertRaisesRegex(Error, error):
+                await serve(SimpleNamespace(**base, conversations_listen=listen, conversations_auth_proxy=proxy,
+                                            conversations_password_hash_file=hashes))
+        self.assertFalse(base["db"].exists())
 
     async def test_startup_requires_a_host_name_for_a_dashboard_beyond_loopback(self):
         digest = hashlib.sha256(self.token.encode()).hexdigest()
