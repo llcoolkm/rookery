@@ -163,7 +163,7 @@ Install the wheel with uv, selecting the interpreter explicitly.
 earlier in PATH may be older:
 
 ```sh
-uv tool install --python /usr/bin/python3 ./rookery_agents-0.4.15-py3-none-any.whl
+uv tool install --python /usr/bin/python3 ./rookery_agents-0.4.16-py3-none-any.whl
 ```
 
 For a dedicated environment instead of `uv tool`:
@@ -171,7 +171,7 @@ For a dedicated environment instead of `uv tool`:
 ```sh
 uv venv --python /usr/bin/python3 "$HOME/.local/share/rookery/venv"
 uv pip install --python "$HOME/.local/share/rookery/venv/bin/python" \
-  ./rookery_agents-0.4.15-py3-none-any.whl
+  ./rookery_agents-0.4.16-py3-none-any.whl
 export PATH="$HOME/.local/share/rookery/venv/bin:$PATH"
 ```
 
@@ -638,9 +638,9 @@ sudo systemctl enable --now rookery-hub.service
 
 The repository's Dockerfile builds a hub image that runs as UID 10001 with a
 volume at `/data`; release builds publish it as `ghcr.io/llcoolkm/rookery`.
-Tags are the release versions with a `v` prefix, such as `v0.4.15`; there is no
+Tags are the release versions with a `v` prefix, such as `v0.4.16`; there is no
 `latest` tag. Pin a version, and preferably the digest
-(`ghcr.io/llcoolkm/rookery:v0.4.15@sha256:...`), so an update is a deliberate
+(`ghcr.io/llcoolkm/rookery:v0.4.16@sha256:...`), so an update is a deliberate
 change. Inside the container the listeners must bind all interfaces; publish
 them on the host's loopback only:
 
@@ -651,7 +651,7 @@ docker run -d --name rookery-hub --restart unless-stopped \
   -v rookery-hub-data:/data \
   -v /etc/rookery-hub/tokens.json:/run/rookery/tokens.json:ro \
   -p 127.0.0.1:8787:8787 -p 127.0.0.1:8788:8788 \
-  ghcr.io/llcoolkm/rookery:v0.4.15 \
+  ghcr.io/llcoolkm/rookery:v0.4.16 \
   hub serve --db /data/state/hub.sqlite3 --tokens /run/rookery/tokens.json \
   --listen 0.0.0.0:8787 --metrics-listen 0.0.0.0:8788
 ```
@@ -967,6 +967,35 @@ any other `Host` gets 400. The password travels in every request, so the proxy
 must serve HTTPS only. Thirty days of message bodies sit behind that one
 password: restrict the route to private or VPN addresses unless you have a
 reason not to, and rate-limit it.
+
+#### Authentication by a local reverse proxy
+
+To use an identity provider such as Microsoft Entra ID, run an authenticating
+reverse proxy in the hub's network namespace. The proxy must authenticate and
+authorize viewers on every dashboard route, including static assets and API
+requests. Terminate HTTPS at the public entry point and configure the public
+dashboard host explicitly:
+
+```sh
+--conversations-listen 127.0.0.1:8789 --conversations-host dashboard.example.org --conversations-auth-proxy
+```
+
+This mode replaces the password-hash flag. The hub requires a numeric loopback
+listener and checks the actual TCP peer. Forwarded addresses, usernames and
+identity headers are ignored. Any process able to connect to that loopback
+socket can read the dashboard. Use a dedicated host or pod network namespace
+containing only trusted processes. Route all external dashboard traffic to the
+authenticating proxy, and keep the hub's dashboard port out of Services,
+ingresses and published container ports.
+
+The proxy owns the sign-in flow and the registered redirect URI, including
+the callback path, state validation and viewer session. Forward the approved
+dashboard Host header. After a successful callback, redirect the browser to
+`/`. In proxy mode the hub accepts a cross-site `GET /` when the browser
+sends `Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document`. This serves
+the bundled HTML shell. Assets and viewer data then load from the dashboard
+origin. Cross-site requests to those routes and cross-site iframe loads are
+refused. Preserve the browser's Fetch Metadata headers at the proxy.
 
 In **Caws**, press `/` to focus search. Select provider and node
 chips or **Open asks** to filter the thread list. Select a pair tile to open
