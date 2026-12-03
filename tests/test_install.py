@@ -98,7 +98,7 @@ class AgyPluginTests(unittest.TestCase):
                             self.assertEqual(result["done"], [{"wrote": str(path)}])
                     self.assertEqual(path.read_bytes(), install.RULES.encode("utf-8"))
                     self.assertEqual(path.stat().st_mode & 0o077, 0)
-                    self.assertEqual(log.getvalue(), f"Rookery warning: replaced {path}; local rules in it no longer apply.\n")
+                    self.assertEqual(log.getvalue(), f"Rookery: updated {path} to the shipped rules\n")
                     with contextlib.redirect_stderr(io.StringIO()) as quiet:
                         install.refresh_installed_rules()
                         self.assertFalse(install.install("agy", self.state, apply=True)["done"])
@@ -139,7 +139,7 @@ class AgyPluginTests(unittest.TestCase):
                 install.refresh_installed_rules()
         self.assertIn(str(path), log.getvalue())
         self.assertIn("replacement failed", log.getvalue())
-        self.assertNotIn("no longer apply", log.getvalue())
+        self.assertNotIn("to the shipped rules", log.getvalue())
         self.assertEqual(path.read_bytes(), b"local")
 
     def test_plan_carries_read_only_grant_migration_note(self):

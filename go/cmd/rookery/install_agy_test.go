@@ -271,9 +271,13 @@ func TestManagedAGYRulesReplacement(t *testing.T) {
 					}
 				}
 				var logOutput bytes.Buffer
-				old := log.Writer()
+				old, flags := log.Writer(), log.Flags()
 				log.SetOutput(&logOutput)
-				t.Cleanup(func() { log.SetOutput(old) })
+				log.SetFlags(0)
+				t.Cleanup(func() {
+					log.SetOutput(old)
+					log.SetFlags(flags)
+				})
 				installPlan(t, h, state, installerArgs("agy"), env)
 				apply()
 				backups, err := filepath.Glob(path + ".bak.*")
@@ -284,9 +288,9 @@ func TestManagedAGYRulesReplacement(t *testing.T) {
 				if err != nil || string(got) != agyPluginRules {
 					t.Fatal("incorrect installed rules", err)
 				}
-				warning := logOutput.String()
-				if strings.Count(warning, "warning:") != 1 || !strings.Contains(warning, path+".") || strings.Contains(strings.ToLower(warning), "backup") || !strings.Contains(strings.ToLower(warning), "local rules in it no longer apply") {
-					t.Fatal(warning)
+				want := "Rookery: updated " + path + " to the shipped rules\n"
+				if got := logOutput.String(); got != want {
+					t.Fatalf("replacement log = %q, want %q", got, want)
 				}
 				logOutput.Reset()
 				apply()
