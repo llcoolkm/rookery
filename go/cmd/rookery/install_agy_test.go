@@ -277,29 +277,21 @@ func TestManagedAGYRulesReplacement(t *testing.T) {
 				installPlan(t, h, state, installerArgs("agy"), env)
 				apply()
 				backups, err := filepath.Glob(path + ".bak.*")
-				if err != nil || len(backups) != 1 {
-					t.Fatal(backups, err)
+				if err != nil || len(backups) != 0 {
+					t.Fatal("unexpected rules backup", backups, err)
 				}
-				backup := backups[0]
-				got, err := os.ReadFile(backup)
-				if err != nil || !bytes.Equal(got, tc.data) {
-					t.Fatal("incorrect backup", err)
-				}
-				if err := h.Files.EnsurePrivate(ctx, backup, false); err != nil {
-					t.Fatal(err)
-				}
-				got, err = os.ReadFile(path)
+				got, err := os.ReadFile(path)
 				if err != nil || string(got) != agyPluginRules {
 					t.Fatal("incorrect installed rules", err)
 				}
 				warning := logOutput.String()
-				if strings.Count(warning, "warning:") != 1 || !strings.Contains(warning, path+".") || !strings.Contains(warning, backup) || !strings.Contains(strings.ToLower(warning), "local rules in it no longer apply") {
+				if strings.Count(warning, "warning:") != 1 || !strings.Contains(warning, path+".") || strings.Contains(strings.ToLower(warning), "backup") || !strings.Contains(strings.ToLower(warning), "local rules in it no longer apply") {
 					t.Fatal(warning)
 				}
 				logOutput.Reset()
 				apply()
 				after, _ := filepath.Glob(path + ".bak.*")
-				if len(after) != 1 || after[0] != backup || logOutput.Len() != 0 {
+				if len(after) != 0 || logOutput.Len() != 0 {
 					t.Fatal("unchanged rules refreshed")
 				}
 			})
@@ -359,11 +351,11 @@ type failingRulesFiles struct {
 	managedRulesFiles
 }
 
-func (f failingRulesFiles) AtomicWriteExclusive(context.Context, string, string, []byte) error {
-	return errors.New("fixture backup failure")
+func (f failingRulesFiles) WriteAGYRules(context.Context, string, []byte, os.FileInfo) error {
+	return errors.New("fixture write failure")
 }
 
-func TestAGYRulesBackupFailurePreservesFile(t *testing.T) {
+func TestAGYRulesWriteFailurePreservesFile(t *testing.T) {
 	h, state, _, env, plugin := agyInstallFixture(t)
 	installPlan(t, h, state, installerArgs("agy", "apply"), env)
 	path := filepath.Join(plugin, rulesPath)
@@ -372,23 +364,17 @@ func TestAGYRulesBackupFailurePreservesFile(t *testing.T) {
 	}
 	h.Files = failingRulesFiles{h.Files, h.Files.(managedRulesFiles)}
 	err := refreshInstalledAGYRules(context.Background(), h)
-	if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "fixture backup failure") {
+	if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "fixture write failure") {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(path); err != nil || string(got) != "custom" {
-		t.Fatal("overwritten without backup", err)
+		t.Fatal("original rules changed after failed write", err)
 	}
 }
 
 type changedRulesFiles struct {
 	platform.Files
 	managedRulesFiles
-}
-
-func (f changedRulesFiles) AtomicWriteExclusive(ctx context.Context, root, name string, b []byte) error {
-	return f.Files.(interface {
-		AtomicWriteExclusive(context.Context, string, string, []byte) error
-	}).AtomicWriteExclusive(ctx, root, name, b)
 }
 
 func (f changedRulesFiles) WriteAGYRules(ctx context.Context, root string, data []byte, snapshot os.FileInfo) error {
@@ -424,14 +410,9 @@ func TestAGYRulesPreserveInterveningEdit(t *testing.T) {
 			if got, err := os.ReadFile(path); err != nil || string(got) != "intervening edit" {
 				t.Fatal("intervening edit lost", err)
 			}
-			if initial == "existing" {
-				backups, _ := filepath.Glob(path + ".bak.*")
-				if len(backups) != 1 {
-					t.Fatal("missing backup", backups)
-				}
-				if got, err := os.ReadFile(backups[0]); err != nil || string(got) != "original" {
-					t.Fatal("incorrect backup", err)
-				}
+			backups, err := filepath.Glob(path + ".bak.*")
+			if err != nil || len(backups) != 0 {
+				t.Fatal("unexpected rules backup", backups, err)
 			}
 		})
 	}

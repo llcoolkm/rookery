@@ -68,7 +68,7 @@ func agyPluginFiles(self, root string) []agyPluginFile {
 const rulesPath = "rules/AGENTS.md"
 
 type managedRulesFiles interface {
-	ReadAGYRules(context.Context, string) ([]byte, os.FileInfo, error)
+	ReadAGYRules(context.Context, string, int64) ([]byte, os.FileInfo, error)
 	WriteAGYRules(context.Context, string, []byte, os.FileInfo) error
 }
 
@@ -119,24 +119,14 @@ func applyAGYRules(ctx context.Context, h platform.Host, root string) ([]any, er
 	if !ok {
 		return nil, fmt.Errorf("cannot write %s: managed rules access unavailable", path)
 	}
-	var done []any
-	var backup string
-	if current != nil {
-		name, err := agyPluginBackup(ctx, h, root, rulesPath, current)
-		if err != nil {
-			return nil, fmt.Errorf("back up %s: %w", path, err)
-		}
-		backup = filepath.Join(root, name)
-		done = append(done, map[string]any{"backup": backup})
-	}
 	err = files.WriteAGYRules(ctx, root, []byte(agyPluginRules), snapshot)
-	if backup != "" && (err == nil || errors.Is(err, platform.ErrCommittedNotDurable)) {
-		log.Printf("warning: replaced %s. Backup: %s. Local rules in it no longer apply.", path, backup)
+	if snapshot != nil && (err == nil || errors.Is(err, platform.ErrCommittedNotDurable)) {
+		log.Printf("warning: replaced %s. Local rules in it no longer apply.", path)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("write %s: %w", path, err)
 	}
-	return append(done, map[string]any{"wrote": path}), nil
+	return []any{map[string]any{"wrote": path}}, nil
 }
 
 func readManagedRules(ctx context.Context, h platform.Host, root string) ([]byte, os.FileInfo, error) {
@@ -148,7 +138,7 @@ func readManagedRules(ctx context.Context, h platform.Host, root string) ([]byte
 	if !ok {
 		return nil, nil, fmt.Errorf("read %s: managed rules access unavailable", path)
 	}
-	data, snapshot, err := files.ReadAGYRules(ctx, root)
+	data, snapshot, err := files.ReadAGYRules(ctx, root, int64(len(agyPluginRules))+1)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read %s: %w", path, err)
 	}

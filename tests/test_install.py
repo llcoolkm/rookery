@@ -80,7 +80,7 @@ class AgyPluginTests(unittest.TestCase):
         self.assertEqual(len(backups), 1)
         self.assertEqual(Path(backups[0]).read_text(), '{"name": "edited"}')
 
-    def test_managed_rules_replace_and_back_up_every_changed_file(self):
+    def test_managed_rules_replace_changed_files_without_backup(self):
         path = self.plugin("rules/AGENTS.md")
         install.install("agy", self.state, apply=True)
         for startup in (False, True):
@@ -90,23 +90,20 @@ class AgyPluginTests(unittest.TestCase):
                 with self.subTest(startup=startup, size=len(original), mode=mode):
                     path.write_bytes(original)
                     path.chmod(mode)
-                    before = set(path.parent.glob("AGENTS.md.bak.*"))
                     with contextlib.redirect_stderr(io.StringIO()) as log:
                         if startup:
                             install.refresh_installed_rules()
                         else:
-                            install.install("agy", self.state, apply=True)
+                            result = install.install("agy", self.state, apply=True)
+                            self.assertEqual(result["done"], [{"wrote": str(path)}])
                     self.assertEqual(path.read_bytes(), install.RULES.encode("utf-8"))
-                    backup, = set(path.parent.glob("AGENTS.md.bak.*")) - before
-                    self.assertEqual(backup.read_bytes(), original)
-                    self.assertEqual(backup.stat().st_mode & 0o077, 0)
-                    for text in (str(path), str(backup), "local rules in it no longer apply"):
-                        self.assertIn(text, log.getvalue())
+                    self.assertEqual(path.stat().st_mode & 0o077, 0)
+                    self.assertEqual(log.getvalue(), f"Rookery warning: replaced {path}; local rules in it no longer apply.\n")
                     with contextlib.redirect_stderr(io.StringIO()) as quiet:
                         install.refresh_installed_rules()
                         self.assertFalse(install.install("agy", self.state, apply=True)["done"])
                     self.assertEqual(quiet.getvalue(), "")
-                    self.assertEqual(set(path.parent.glob("AGENTS.md.bak.*")), before | {backup})
+                    self.assertEqual(list(path.parent.iterdir()), [path])
 
     def test_startup_creates_rules_only_for_existing_plugin(self):
         path = self.plugin("rules/AGENTS.md")
@@ -121,7 +118,7 @@ class AgyPluginTests(unittest.TestCase):
         self.assertEqual(log.getvalue(), "")
         self.assertFalse(list(path.parent.glob("*.bak.*")))
 
-    def test_rules_refresh_refuses_symlink_and_reports_backup_failure(self):
+    def test_rules_refresh_refuses_symlink_and_reports_replacement_failure(self):
         path = self.plugin("rules/AGENTS.md")
         self.plugin("").mkdir(parents=True, mode=0o700)
         path.parent.mkdir(mode=0o700)
@@ -137,11 +134,11 @@ class AgyPluginTests(unittest.TestCase):
             install.install("agy", self.state, apply=True)
         path.unlink()
         path.write_bytes(b"local")
-        with patch.object(install.shutil, "copyfileobj", side_effect=OSError("backup failed")):
+        with patch.object(install.os, "replace", side_effect=OSError("replacement failed")):
             with contextlib.redirect_stderr(io.StringIO()) as log:
                 install.refresh_installed_rules()
         self.assertIn(str(path), log.getvalue())
-        self.assertIn("backup failed", log.getvalue())
+        self.assertIn("replacement failed", log.getvalue())
         self.assertNotIn("no longer apply", log.getvalue())
         self.assertEqual(path.read_bytes(), b"local")
 

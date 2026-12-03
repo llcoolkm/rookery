@@ -192,8 +192,8 @@ rookery install agy --apply
 entry and never edits tool permission grants. For Antigravity it also installs
 the plugin with the attach hooks and peer-mail rules. Rookery manages the
 plugin’s `rules/AGENTS.md`. Move local policy into the agent’s own instruction
-files before upgrading. Installer apply and helper startup back up and replace
-a customized plugin rules file, including a read-only copy.
+files before upgrading. Installer apply and helper startup overwrite a customized
+plugin rules file, including a read-only copy, without making a backup.
 
 Claude Code asks for approval on each incoming cross-session message unless the
 account's `crossSessionInbound` setting is `accept`. `rookery install claude`

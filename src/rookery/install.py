@@ -1,6 +1,6 @@
 """`rookery install PROVIDER`: one onboarding path for every harness.
 
-Plans are shown first and nothing is written without --apply. Existing files
+Plans are shown first and nothing is written without --apply. Existing files, except managed AGY rules,
 are backed up before replacement, writes are idempotent, and the installer
 never grants, removes or rewrites provider permissions: any tool grant stays
 the user's act in the provider's own permission flow.
@@ -74,24 +74,7 @@ def _owned_file(directory, name):
     return stream
 
 
-def _backup_rules(directory, path, source):
-    source.seek(0)
-    backup = path.with_name(path.name + ".bak." + secrets.token_hex(12))
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-    fd = os.open(backup.name, flags, 0o600, dir_fd=directory)
-    try:
-        with os.fdopen(fd, "wb") as target:
-            shutil.copyfileobj(source, target)
-            target.flush()
-            os.fsync(target.fileno())
-        os.fsync(directory)
-    except BaseException:
-        os.unlink(backup.name, dir_fd=directory)
-        raise
-    return backup
-
-
-def _publish_rules(directory, path, shipped, original, backup):
+def _publish_rules(directory, path, shipped, original):
     tmp = ".rules-" + secrets.token_hex(12)
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
     try:
@@ -102,13 +85,13 @@ def _publish_rules(directory, path, shipped, original, backup):
         if original is not None:
             current = os.stat(path.name, dir_fd=directory, follow_symlinks=False)
             if not os.path.samestat(current, original) or current.st_ctime_ns != original.st_ctime_ns:
-                raise Error("rules changed during backup; retry")
+                raise Error("rules changed during refresh; retry")
             os.replace(tmp, path.name, src_dir_fd=directory, dst_dir_fd=directory)
         else:
             # No-clobber creation if an operator creates rules during the refresh.
             os.link(tmp, path.name, src_dir_fd=directory, dst_dir_fd=directory)
-        if backup:
-            print(f"Rookery warning: replaced {path}; backup: {backup}; local rules in it no longer apply.",
+        if original is not None:
+            print(f"Rookery warning: replaced {path}; local rules in it no longer apply.",
                   file=sys.stderr)
         os.fsync(directory)
     finally:
@@ -117,7 +100,7 @@ def _publish_rules(directory, path, shipped, original, backup):
 
 
 def _rules_action(path, *, apply=False, startup=False):
-    """Compare, back up and replace only the managed file in this plugin."""
+    """Compare and replace only the managed file in this plugin."""
     shipped = RULES.encode("utf-8")
     try:
         with contextlib.ExitStack() as stack:
@@ -164,9 +147,8 @@ def _rules_action(path, *, apply=False, startup=False):
                 directory = os.open("rules", os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY, dir_fd=plugin)
                 stack.callback(os.close, directory)
             original = os.fstat(source.fileno()) if source else None
-            backup = _backup_rules(directory, path, source) if source else None
-            _publish_rules(directory, path, shipped, original, backup)
-            return ([{"backup": str(backup)}] if backup else []) + [{"wrote": str(path)}]
+            _publish_rules(directory, path, shipped, original)
+            return [{"wrote": str(path)}]
     except (OSError, ValueError, Error) as exc:
         raise Error(f"cannot refresh {path}: {exc}") from exc
 

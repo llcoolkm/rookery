@@ -204,7 +204,7 @@ func (f *files) OpenProviderRecord(ctx context.Context, root, name string) (plat
 // link count and private parent checks still apply; replacements are private.
 const managedRulesName = "rules/AGENTS.md"
 
-func (f *files) ReadAGYRules(ctx context.Context, root string) ([]byte, os.FileInfo, error) {
+func (f *files) ReadAGYRules(ctx context.Context, root string, limit int64) ([]byte, os.FileInfo, error) {
 	file, err := f.open(ctx, root, managedRulesName, false, true, true)
 	if err != nil {
 		return nil, nil, err
@@ -214,7 +214,7 @@ func (f *files) ReadAGYRules(ctx context.Context, root string) ([]byte, os.FileI
 	if err != nil {
 		return nil, nil, err
 	}
-	data, err := io.ReadAll(file)
+	data, err := io.ReadAll(io.LimitReader(file, limit))
 	return data, info, err
 }
 
@@ -328,7 +328,7 @@ func (f *files) atomicWrite(ctx context.Context, root, name string, data []byte,
 	if e != nil {
 		return errors.New("local storage unavailable")
 	}
-	// Compare the current directory entry with the version read for backup.
+	// Compare the current directory entry with the version inspected during comparison.
 	// An editor may have replaced or rewritten it without taking our lock.
 	if expected != nil {
 		n, err := syscall.Openat(fd, base, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0)

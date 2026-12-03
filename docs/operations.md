@@ -278,9 +278,9 @@ mode does not start at boot.
 **Before upgrading an AGY installation**, move any local peer-handling policy
 from the Rookery plugin’s `rules/AGENTS.md` into the agent’s own instruction
 files. The plugin file is Rookery-managed. When its bytes differ, installer
-apply and helper startup save the old bytes to a backup and replace the entire
-file with the shipped rules, even if it is read-only. The replacement warning
-names both paths. Rules kept only in the backup no longer apply.
+apply and helper startup overwrite the entire file without a backup, even
+if it is read-only. The warning names the overwritten file and states that
+its previous local rules no longer apply.
 
 1. Install the new wheel as the account that owns the Python environment
    (`uv tool install --force ...` or `uv pip install ...`).
@@ -395,7 +395,7 @@ standalone app-servers are not loaded or resumed automatically.
   says so and adds nothing. Delivery still works through the helper, and the
   session can use the `rookery` command line.
 - For Antigravity the plan also writes `~/.gemini/config/plugins/rookery/`
-  (`plugin.json`, `hooks.json`, `rules/AGENTS.md`). Replaced files get a
+  (`plugin.json`, `hooks.json`, `rules/AGENTS.md`). Replaced hooks and manifests get a
   uniquely named backup. Rookery manages the entire plugin rules file. Put
   local policy in the agent’s own instruction files before applying the plan.
   Symlinked targets are refused.

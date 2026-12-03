@@ -4,10 +4,9 @@
 
 - **Breaking for customized AGY plugin rules.** Before upgrading, move local
   policy from the Rookery plugin’s `rules/AGENTS.md` into the agent’s own
-  instruction files. Installer apply and helper startup back up any differing
-  file, including read-only files, and replace it with the shipped rules.
-  The warning gives the original and backup paths. Local rules in the backup
-  no longer apply.
+  instruction files. Installer apply and helper startup overwrite any differing
+  file, including read-only files, without making a backup. A warning names
+  the replaced file and states that its previous local rules no longer apply.
 
 ## 0.4.13
 
