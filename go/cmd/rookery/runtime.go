@@ -238,7 +238,7 @@ func runPlatform(ctx context.Context, args []string) (any, error) {
 	}
 	if a.command == "daemon" {
 		if err := refreshInstalledAGYRules(ctx, h); err != nil {
-			log.Print("existing AGY plugin rules could not be refreshed")
+			log.Printf("existing AGY plugin rules could not be refreshed: %v", err)
 		}
 		if len(allowlist) == 0 {
 			log.Print("session allowlist required during coexistence; empty allowlist discovers no sessions")

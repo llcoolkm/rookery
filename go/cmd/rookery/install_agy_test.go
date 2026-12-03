@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -237,46 +238,182 @@ func TestAGYPluginCommandQuotesShellMetacharacters(t *testing.T) {
 	}
 }
 
-func TestExistingAGYRulesRefresh(t *testing.T) {
+func TestManagedAGYRulesReplacement(t *testing.T) {
+	for _, method := range []string{"startup", "apply"} {
+		for _, tc := range []struct {
+			name string
+			data []byte
+			mode os.FileMode
+		}{
+			{"custom", []byte("only local rules"), 0600},
+			{"owner-read-only", []byte(agyPluginRules + "extra"), 0400},
+			{"read-only", []byte("local policy"), 0444},
+			{"binary", []byte{0xff, 0, 0xf0}, 0600},
+			{"empty", []byte{}, 0600},
+			{"large", bytes.Repeat([]byte{0xe0}, 1<<20+1), 0600},
+		} {
+			t.Run(method+"/"+tc.name, func(t *testing.T) {
+				h, state, _, env, plugin := agyInstallFixture(t)
+				ctx := context.Background()
+				installPlan(t, h, state, installerArgs("agy", "apply"), env)
+				path := filepath.Join(plugin, rulesPath)
+				if err := os.WriteFile(path, tc.data, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(path, tc.mode); err != nil {
+					t.Fatal(err)
+				}
+				apply := func() {
+					if method == "apply" {
+						installPlan(t, h, state, installerArgs("agy", "apply"), env)
+					} else if err := refreshInstalledAGYRules(ctx, h); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var logOutput bytes.Buffer
+				old := log.Writer()
+				log.SetOutput(&logOutput)
+				t.Cleanup(func() { log.SetOutput(old) })
+				installPlan(t, h, state, installerArgs("agy"), env)
+				apply()
+				backups, err := filepath.Glob(path + ".bak.*")
+				if err != nil || len(backups) != 0 {
+					t.Fatal("unexpected rules backup", backups, err)
+				}
+				got, err := os.ReadFile(path)
+				if err != nil || string(got) != agyPluginRules {
+					t.Fatal("incorrect installed rules", err)
+				}
+				warning := logOutput.String()
+				if strings.Count(warning, "warning:") != 1 || !strings.Contains(warning, path+".") || strings.Contains(strings.ToLower(warning), "backup") || !strings.Contains(strings.ToLower(warning), "local rules in it no longer apply") {
+					t.Fatal(warning)
+				}
+				logOutput.Reset()
+				apply()
+				after, _ := filepath.Glob(path + ".bak.*")
+				if len(after) != 0 || logOutput.Len() != 0 {
+					t.Fatal("unchanged rules refreshed")
+				}
+			})
+		}
+	}
+}
+
+func TestStartupRestoresOnlyInstalledAGYRules(t *testing.T) {
 	h, state, _, env, plugin := agyInstallFixture(t)
 	ctx := context.Background()
-	rules := filepath.Join(plugin, filepath.FromSlash(rulesPath))
 	if err := refreshInstalledAGYRules(ctx, h); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(plugin); !os.IsNotExist(err) {
-		t.Fatal("created absent plugin", err)
+	if _, err := os.Lstat(plugin); !os.IsNotExist(err) {
+		t.Fatal("uninstalled plugin created", err)
+	}
+	if err := os.MkdirAll(plugin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := refreshInstalledAGYRules(ctx, h); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(plugin, rulesPath)
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatal("unidentified plugin modified", err)
 	}
 	installPlan(t, h, state, installerArgs("agy", "apply"), env)
-	legacy, err := os.ReadFile("../../../tests/fixtures/installed-rules/go.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	before := "Operator preface\n" + string(legacy) + "Local policy.\n"
-	want := strings.ReplaceAll("Operator preface\n"+agyPluginRules+"Local policy.\n", "\n", "\r\n")
-	for _, method := range []string{"startup", "installer"} {
-		if err := os.WriteFile(rules, []byte(strings.ReplaceAll(before, "\n", "\r\n")), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if method == "installer" {
-			installPlan(t, h, state, installerArgs("agy", "apply"), env)
-		} else if err := refreshInstalledAGYRules(ctx, h); err != nil {
-			t.Fatal(err)
-		}
-		if got, err := os.ReadFile(rules); err != nil || string(got) != want {
-			t.Fatal(method, string(got), err)
-		}
-	}
-	if err := os.WriteFile(rules, legacy, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(rules, 0400); err != nil {
+	if err := os.RemoveAll(filepath.Dir(path)); err != nil {
 		t.Fatal(err)
 	}
 	if err := refreshInstalledAGYRules(ctx, h); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := os.ReadFile(rules); !bytes.Equal(got, legacy) {
-		t.Fatal("read-only rules replaced")
+	if got, err := os.ReadFile(path); err != nil || string(got) != agyPluginRules {
+		t.Fatal("missing rules not restored", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "AGENTS.md")
+	if err := os.WriteFile(outside, []byte("user policy"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := refreshInstalledAGYRules(ctx, h); err == nil || !strings.Contains(err.Error(), path) {
+		t.Fatal("symlink error missing path", err)
+	}
+	if got, err := os.ReadFile(outside); err != nil || string(got) != "user policy" {
+		t.Fatal("user policy changed", err)
+	}
+}
+
+type failingRulesFiles struct {
+	platform.Files
+	managedRulesFiles
+}
+
+func (f failingRulesFiles) WriteAGYRules(context.Context, string, []byte, os.FileInfo) error {
+	return errors.New("fixture write failure")
+}
+
+func TestAGYRulesWriteFailurePreservesFile(t *testing.T) {
+	h, state, _, env, plugin := agyInstallFixture(t)
+	installPlan(t, h, state, installerArgs("agy", "apply"), env)
+	path := filepath.Join(plugin, rulesPath)
+	if err := os.WriteFile(path, []byte("custom"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h.Files = failingRulesFiles{h.Files, h.Files.(managedRulesFiles)}
+	err := refreshInstalledAGYRules(context.Background(), h)
+	if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "fixture write failure") {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "custom" {
+		t.Fatal("original rules changed after failed write", err)
+	}
+}
+
+type changedRulesFiles struct {
+	platform.Files
+	managedRulesFiles
+}
+
+func (f changedRulesFiles) WriteAGYRules(ctx context.Context, root string, data []byte, snapshot os.FileInfo) error {
+	path := filepath.Join(root, rulesPath)
+	editor := path + ".edit"
+	if err := os.WriteFile(editor, []byte("intervening edit"), 0600); err != nil {
+		return err
+	}
+	if err := os.Rename(editor, path); err != nil {
+		return err
+	}
+	return f.managedRulesFiles.WriteAGYRules(ctx, root, data, snapshot)
+}
+
+func TestAGYRulesPreserveInterveningEdit(t *testing.T) {
+	for _, initial := range []string{"existing", "absent"} {
+		t.Run(initial, func(t *testing.T) {
+			h, state, _, env, plugin := agyInstallFixture(t)
+			installPlan(t, h, state, installerArgs("agy", "apply"), env)
+			path := filepath.Join(plugin, rulesPath)
+			if initial == "existing" {
+				if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			h.Files = changedRulesFiles{h.Files, h.Files.(managedRulesFiles)}
+			err := refreshInstalledAGYRules(context.Background(), h)
+			if err == nil || !strings.Contains(err.Error(), path) {
+				t.Fatal("missing error", err)
+			}
+			if got, err := os.ReadFile(path); err != nil || string(got) != "intervening edit" {
+				t.Fatal("intervening edit lost", err)
+			}
+			backups, err := filepath.Glob(path + ".bak.*")
+			if err != nil || len(backups) != 0 {
+				t.Fatal("unexpected rules backup", backups, err)
+			}
+		})
 	}
 }
