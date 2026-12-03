@@ -163,7 +163,7 @@ Install the wheel with uv, selecting the interpreter explicitly.
 earlier in PATH may be older:
 
 ```sh
-uv tool install --python /usr/bin/python3 ./rookery_agents-0.4.14-py3-none-any.whl
+uv tool install --python /usr/bin/python3 ./rookery_agents-0.4.15-py3-none-any.whl
 ```
 
 For a dedicated environment instead of `uv tool`:
@@ -171,7 +171,7 @@ For a dedicated environment instead of `uv tool`:
 ```sh
 uv venv --python /usr/bin/python3 "$HOME/.local/share/rookery/venv"
 uv pip install --python "$HOME/.local/share/rookery/venv/bin/python" \
-  ./rookery_agents-0.4.14-py3-none-any.whl
+  ./rookery_agents-0.4.15-py3-none-any.whl
 export PATH="$HOME/.local/share/rookery/venv/bin:$PATH"
 ```
 
@@ -275,12 +275,9 @@ mode does not start at boot.
 
 ### Upgrading
 
-**Before upgrading an AGY installation**, move any local peer-handling policy
-from the Rookery plugin’s `rules/AGENTS.md` into the agent’s own instruction
-files. The plugin file is Rookery-managed. When its bytes differ, installer
-apply and helper startup overwrite the entire file without a backup, even
-if it is read-only. The warning names the overwritten file and states that
-its previous local rules no longer apply.
+Rookery manages the AGY plugin’s `rules/AGENTS.md`. Installer apply and helper
+startup overwrite a differing file, including a read-only copy, without a backup.
+Each update logs the file path. Local policy belongs in the agent’s own instruction files.
 
 1. Install the new wheel as the account that owns the Python environment
    (`uv tool install --force ...` or `uv pip install ...`).
@@ -396,8 +393,7 @@ standalone app-servers are not loaded or resumed automatically.
   session can use the `rookery` command line.
 - For Antigravity the plan also writes `~/.gemini/config/plugins/rookery/`
   (`plugin.json`, `hooks.json`, `rules/AGENTS.md`). Replaced hooks and manifests get a
-  uniquely named backup. Rookery manages the entire plugin rules file. Put
-  local policy in the agent’s own instruction files before applying the plan.
+  uniquely named backup. Rookery manages the entire plugin rules file.
   Symlinked targets are refused.
 - The installer never grants, removes or rewrites tool permissions and generates
   no `PreToolUse` or `permissionOverrides` hooks.
@@ -642,9 +638,9 @@ sudo systemctl enable --now rookery-hub.service
 
 The repository's Dockerfile builds a hub image that runs as UID 10001 with a
 volume at `/data`; release builds publish it as `ghcr.io/llcoolkm/rookery`.
-Tags are the release versions with a `v` prefix, such as `v0.4.14`; there is no
+Tags are the release versions with a `v` prefix, such as `v0.4.15`; there is no
 `latest` tag. Pin a version, and preferably the digest
-(`ghcr.io/llcoolkm/rookery:v0.4.14@sha256:...`), so an update is a deliberate
+(`ghcr.io/llcoolkm/rookery:v0.4.15@sha256:...`), so an update is a deliberate
 change. Inside the container the listeners must bind all interfaces; publish
 them on the host's loopback only:
 
@@ -655,7 +651,7 @@ docker run -d --name rookery-hub --restart unless-stopped \
   -v rookery-hub-data:/data \
   -v /etc/rookery-hub/tokens.json:/run/rookery/tokens.json:ro \
   -p 127.0.0.1:8787:8787 -p 127.0.0.1:8788:8788 \
-  ghcr.io/llcoolkm/rookery:v0.4.14 \
+  ghcr.io/llcoolkm/rookery:v0.4.15 \
   hub serve --db /data/state/hub.sqlite3 --tokens /run/rookery/tokens.json \
   --listen 0.0.0.0:8787 --metrics-listen 0.0.0.0:8788
 ```

@@ -121,7 +121,7 @@ func applyAGYRules(ctx context.Context, h platform.Host, root string) ([]any, er
 	}
 	err = files.WriteAGYRules(ctx, root, []byte(agyPluginRules), snapshot)
 	if snapshot != nil && (err == nil || errors.Is(err, platform.ErrCommittedNotDurable)) {
-		log.Printf("warning: replaced %s. Local rules in it no longer apply.", path)
+		log.Printf("Rookery: updated %s to the shipped rules", path)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("write %s: %w", path, err)

@@ -1,12 +1,12 @@
 # Changelog
 
+## 0.4.15
+
+- The installer and helper report the path when they update the AGY plugin rules.
+
 ## 0.4.14
 
-- **Breaking for customized AGY plugin rules.** Before upgrading, move local
-  policy from the Rookery plugin’s `rules/AGENTS.md` into the agent’s own
-  instruction files. Installer apply and helper startup overwrite any differing
-  file, including read-only files, without making a backup. A warning names
-  the replaced file and states that its previous local rules no longer apply.
+- The installed AGY plugin rules file is Rookery-managed and is overwritten with the shipped rules on install and helper startup.
 
 ## 0.4.13
 

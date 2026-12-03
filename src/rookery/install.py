@@ -91,7 +91,7 @@ def _publish_rules(directory, path, shipped, original):
             # No-clobber creation if an operator creates rules during the refresh.
             os.link(tmp, path.name, src_dir_fd=directory, dst_dir_fd=directory)
         if original is not None:
-            print(f"Rookery warning: replaced {path}; local rules in it no longer apply.",
+            print(f"Rookery: updated {path} to the shipped rules",
                   file=sys.stderr)
         os.fsync(directory)
     finally:
