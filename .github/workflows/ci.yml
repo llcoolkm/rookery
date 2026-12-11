@@ -1,16 +1,54 @@
 name: CI
 
+# Only what a change can affect runs. Markdown-only changes run nothing; the `changes` job picks
+# the Python and Go jobs. A release (workflow_call) and any unreadable diff run everything.
 on:
   push:
     branches: ['main', 'public-candidate']
+    paths-ignore: ['**.md']
   pull_request:
+    paths-ignore: ['**.md']
   workflow_call:
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      python: ${{ steps.pick.outputs.python }}
+      go: ${{ steps.pick.outputs.go }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          all() { printf 'python=true\ngo=true\n' >> "$GITHUB_OUTPUT"; exit 0; }
+          case "$EVENT" in pull_request|push) ;; *) all ;; esac
+          case "$REF" in refs/tags/*) all ;; esac
+          files=$(git diff --name-only "$BASE" HEAD 2>/dev/null) || all
+          [ -n "$files" ] || all
+          printf '%s\n' "$files"
+          code=$(printf '%s\n' "$files" | grep -v '\.md$' || true)
+          # Python tests read go/contract vectors; everything else under go/ is Go only.
+          python=false; go=false
+          printf '%s\n' "$code" | grep -qvE '^go/' && python=true
+          printf '%s\n' "$code" | grep -qE '^go/contract/' && python=true
+          # Go integration tests run the Python hub.
+          printf '%s\n' "$code" | grep -qE '^(go/|src/|scripts/|pyproject\.toml$|uv\.lock$|\.github/workflows/ci\.yml$)' && go=true
+          [ -z "$code" ] && python=false
+          printf 'python=%s\ngo=%s\n' "$python" "$go" >> "$GITHUB_OUTPUT"
+
   test-and-package:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -57,6 +95,8 @@ jobs:
           if-no-files-found: error
 
   go:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     permissions:
       contents: read
     runs-on: ${{ matrix.os }}

@@ -23,3 +23,18 @@ Publish one machine-readable verification receipt per release. Link it from the
 release PR or tracking issue and have release observers use that receipt. Record
 the tag, full commit SHA and the results of applicable signature and asset
 checks. Record only checks actually performed.
+
+# Working practice
+
+Commit after each working step, once the tests for that step pass. Do not amend, squash or rebase commits that are already made: their timestamps record how the work progressed. Open the PR as a draft after the first commit, push at natural checkpoints, and mark it ready when the work is complete.
+
+Before each push, run locally the checks CI runs on the PR, and fix failures first. CI confirms a green local run; it is not the place to find out. If a check cannot run locally, say which one in the PR. CI runs only the jobs a change can affect (see `.github/workflows/ci.yml`); run the same ones:
+
+```sh
+# Python (any change outside go/, or under go/contract/)
+python3 scripts/check_release.py
+uv run --frozen --extra hub python -m unittest discover -s tests
+node --test tests/*.test.cjs
+# Go (changes under go/, src/, scripts/, pyproject.toml or uv.lock)
+(cd go && go vet ./... && go test ./... && go test -race ./... && GOOS=windows go build ./...)
+```
