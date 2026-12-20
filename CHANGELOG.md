@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The helper finds `claude` and `codex` in `~/.local/bin`, `~/.claude/local` and `~/.npm-global/bin` when they are not on its PATH. A missing CLI is no longer silent: the helper logs a `discovery` event when a provider error starts, changes or clears; the error names the executable and the PATH searched; Codex delivery holds with no submission attempted.
+- The hub keeps each node's discovery errors (`executable not found` or `discovery unavailable`) and shows them in the node summaries. A send to, or an expiry for, an offline session whose node reports such an error says why.
+
 ## 0.4.16
 
 - The dashboard can use a loopback-only upstream behind an authenticating reverse proxy for single sign-on. Existing password-based deployments keep their current configuration.

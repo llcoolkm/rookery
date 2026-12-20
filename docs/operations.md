@@ -221,6 +221,14 @@ anything. The unit runs as `User=USER` with that account's home from the account
 database and the saved PATH; no `/home/USERNAME` layout is assumed. Supply
 `--path` when provider CLIs live in nvm or another nonstandard location.
 
+The helper looks for `claude` and `codex` on that PATH first, then in
+`~/.local/bin`, `~/.claude/local` and `~/.npm-global/bin`. If it still cannot
+find one, it logs a `discovery` event naming the executable and the PATH it
+searched, `rookery doctor` lists it under `provider_errors`, and senders to that
+node's sessions are told `its node cannot discover claude sessions: executable
+not found`. The log shows another `discovery` event with `"error": null` once
+the problem clears.
+
 ```sh
 journalctl -u "rookery-helper@$(id -un).service" -n 50
 sudo env PYTHONDONTWRITEBYTECODE=1 "$(command -v rookery)" \

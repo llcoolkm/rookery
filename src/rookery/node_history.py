@@ -1,4 +1,6 @@
 """Helper availability measured in hub time. All operations use the caller's transaction."""
+import json
+import re
 
 FRESH = 60
 DAY = 86400
@@ -8,7 +10,8 @@ MAX_EVENTS = 4096  # per helper; excess churn shortens observed coverage
 SCHEMA = """
     CREATE TABLE IF NOT EXISTS node_health(
         node TEXT PRIMARY KEY REFERENCES nodes(node) ON DELETE CASCADE,
-        first_heartbeat REAL, helper_version TEXT, platform TEXT, watch_from REAL);
+        first_heartbeat REAL, helper_version TEXT, platform TEXT, watch_from REAL,
+        discovery_errors TEXT);
     CREATE TABLE IF NOT EXISTS node_events(
         node TEXT NOT NULL REFERENCES nodes(node) ON DELETE CASCADE,
         state TEXT NOT NULL CHECK(state IN ('up','down')), at REAL NOT NULL, reason TEXT);
@@ -118,12 +121,35 @@ def _text(value):
     return None
 
 
+# Codes a helper may publish for a provider it cannot discover. Anything else
+# is shown generically, so helpers never put free text in other nodes' views.
+DISCOVERY_CODES = {"executable not found"}
+PROVIDER_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}\Z")
+
+
+def _discovery_errors(value):
+    if not isinstance(value, dict):
+        return None
+    clean = {name: code if code in DISCOVERY_CODES else "discovery unavailable"
+             for name, code in sorted(value.items())[:16]
+             if isinstance(name, str) and PROVIDER_NAME.match(name)}
+    return json.dumps(clean, sort_keys=True) if clean else None
+
+
+def discovery_errors(db, node):
+    """The provider discovery failures the node reported with its last heartbeat."""
+    row = db.execute("SELECT discovery_errors FROM node_health WHERE node=?", (node,)).fetchone()
+    return json.loads(row[0]) if row and row[0] else {}
+
+
 def heartbeat(db, node, previous, now, data):
     _finish_previous(db, node, previous, now)
-    db.execute("INSERT INTO node_health(node,first_heartbeat,helper_version,platform) VALUES (?,?,?,?) "
+    db.execute("INSERT INTO node_health(node,first_heartbeat,helper_version,platform,discovery_errors) "
+               "VALUES (?,?,?,?,?) "
                "ON CONFLICT(node) DO UPDATE SET helper_version=excluded.helper_version,"
-               "platform=excluded.platform,watch_from=NULL",
-               (node, now, _text(data.get("helper_version")), _text(data.get("platform"))))
+               "platform=excluded.platform,discovery_errors=excluded.discovery_errors,watch_from=NULL",
+               (node, now, _text(data.get("helper_version")), _text(data.get("platform")),
+                _discovery_errors(data.get("errors"))))
     slept, awake = data.get("slept_seconds"), data.get("awake_seconds_since_wake")
     if previous is not None and all(type(t) in (float, int) and 0 <= t < 2**53 for t in (slept, awake)):
         # Both endpoints use the hub clock. Clamp helper-reported durations to
@@ -145,6 +171,7 @@ def heartbeat(db, node, previous, now, data):
 
 def _rows(db, now, node):
     sql = """SELECT n.node,n.updated,h.first_heartbeat,h.helper_version,h.platform,h.watch_from,
+                    h.discovery_errors,
                     e.state,e.reason,e.at FROM nodes n LEFT JOIN node_health h USING(node)
              LEFT JOIN node_events e ON e.rowid=(SELECT x.rowid FROM node_events x
                  WHERE x.node=n.node AND x.at<=? ORDER BY x.at DESC,x.rowid DESC LIMIT 1)"""
@@ -222,7 +249,8 @@ def summaries(db, now, node=None, *, include_uptime=True):
     for row in _rows(db, now, node):
         connected, reason, since = _current(row, now)
         item = {"node": row["node"], "last_seen": row["updated"], "connected": connected, "reason": reason,
-                "state_since": since, **{k: row[k] for k in ("first_heartbeat", "helper_version", "platform")}}
+                "state_since": since, **{k: row[k] for k in ("first_heartbeat", "helper_version", "platform")},
+                "discovery_errors": json.loads(row["discovery_errors"]) if row["discovery_errors"] else {}}
         if include_uptime:
             timeline = _timeline(db, row, now)
             for days in (7, 30):
