@@ -279,14 +279,23 @@ class Helper:
 
     def publish(self):
         self.observe_clocks()
+        previous = getattr(self, '_discovery_errors', {})
         self.sessions,self.errors = self.discover()
+        # Discovery failures would otherwise only reach health.json; say so in
+        # the service log when one starts, changes or clears.
+        current = {k: str(v) for k, v in self.errors.items()}
+        for name in sorted(set(previous) | set(current)):
+            if previous.get(name) != current.get(name):
+                event = {'event': 'discovery', 'provider': name, 'error': current.get(name)}
+                print(json.dumps(event), file=sys.stderr, flush=True)
+        self._discovery_errors = current
         fields = {'provider','id','name','status','pid','delivery'}
         details = self.session_details.collect(self.sessions)
         # The trusted node states each session's admission policy; the hub
         # applies it rather than re-deriving provider behaviour.
         rows = [{**{k: v for k, v in s.items() if k in fields}, 'admission': providers.admission(s), **extra}
                 for s, extra in zip(self.sessions, details)]
-        payload = {'sessions': rows, 'errors': {k: 'discovery unavailable' for k in self.errors},
+        payload = {'sessions': rows, 'errors': {k: getattr(v, 'code', 'discovery unavailable') for k, v in self.errors.items()},
                    'helper_version': PACKAGE_VERSION, 'platform': platform.system().lower()}
         payload.update(self.observe_clocks())  # Include awake time spent in discovery.
         # Keep ordinary discovery working if a large snapshot's optional

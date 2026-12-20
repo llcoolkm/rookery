@@ -31,16 +31,17 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(adapter.submit({'id':ID}, 'payload')['status'], 'held')
         run.assert_not_called()
 
+    @patch.object(adapter, 'find_executable', return_value='/opt/bin/codex')
     @patch.object(adapter.subprocess, 'run')
     @patch.object(adapter, 'Proxy')
-    def test_submission_never_claims_receipt_and_no_shell(self, proxy, run):
+    def test_submission_never_claims_receipt_and_no_shell(self, proxy, run, _exe):
         proxy.return_value.__enter__.return_value.call.return_value = {'thread':{'id':ID,'status':{'type':'idle'},'canAcceptDirectInput':True}}
         run.return_value = subprocess.CompletedProcess([], 0)
         result = adapter.submit({'id':ID}, 'untrusted $(touch /tmp/should-not-exist)')
         self.assertEqual(result['status'], 'submitted')
         self.assertIn('unconfirmed', result['detail'])
         args, kwargs = run.call_args
-        self.assertEqual(args[0], ['codex','queue','--thread',ID,'--message','untrusted $(touch /tmp/should-not-exist)'])
+        self.assertEqual(args[0], ['/opt/bin/codex','queue','--thread',ID,'--message','untrusted $(touch /tmp/should-not-exist)'])
         self.assertNotIn('shell', kwargs)
 
     @patch.object(adapter.subprocess, 'run')

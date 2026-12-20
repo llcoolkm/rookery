@@ -17,6 +17,8 @@ import time
 import uuid
 from pathlib import Path
 
+from .common import find_executable
+
 PROVIDER = "claude"
 TAG = "cross-session-message"
 MAX_BODY = 60_000  # chars; native cap is ~1M serialized, keep courier mail small
@@ -72,7 +74,7 @@ def discover(timeout: float = 15.0) -> list[dict]:
     socket=None and are not deliverable.
     """
     out = subprocess.run(
-        ["claude", "agents", "--json"], capture_output=True, text=True, timeout=timeout, check=False
+        [find_executable("claude"), "agents", "--json"], capture_output=True, text=True, timeout=timeout, check=False
     )
     if out.returncode != 0:
         raise RuntimeError(f"claude agents --json failed: {out.stderr.strip()[:200]}")

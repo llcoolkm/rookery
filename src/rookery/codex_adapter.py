@@ -10,6 +10,7 @@ from typing import Any
 from pathlib import Path
 
 
+from .common import ExecutableNotFound, find_executable
 from .core import Error
 
 
@@ -191,8 +192,10 @@ def submit(session: dict, text: str) -> dict:
     except (AdapterError, OSError, KeyError, TypeError) as exc:
         return {'status': 'failed', 'detail': str(exc)}
     try:
-        result = subprocess.run(['codex', 'queue', '--thread', session_id, '--message', text],
+        result = subprocess.run([find_executable('codex'), 'queue', '--thread', session_id, '--message', text],
                                 capture_output=True, text=True, timeout=20)
+    except ExecutableNotFound as exc:
+        return {'status': 'held', 'detail': f'{exc}; no submission attempted'}
     except subprocess.TimeoutExpired:
         return {'status': 'uncertain', 'detail': 'Codex queue timed out; submission may have occurred; do not blindly retry'}
     except OSError as exc:
