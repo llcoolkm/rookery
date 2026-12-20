@@ -625,6 +625,40 @@ class HubTests(unittest.TestCase):
         self.assertNotIn(self.ak, listed)      # legacy alias does not pin a stale session
         self.assertIn(dk, listed)              # disabled on purpose: kept
 
+    def test_node_discovery_errors_explain_offline_recipients(self):
+        from rookery import node_history
+        self.hub.call('laptop', 'publish', {'sessions': [], 'errors': {
+            'codex': 'executable not found', 'claude': 'free text from a helper', 'Bad Name': 'x'}})
+        sent = self.send(ttl=1)
+        self.assertIn('Recipient is offline because its node cannot discover codex sessions: '
+                      'executable not found', sent['warning'])
+        with patch('rookery.hub.time.time', return_value=time.time() + 2):
+            expired = next(m for m in self.messages() if m['id'] == sent['id'])
+        self.assertEqual(expired['expired_while'], 'offline')
+        self.assertIn('recipient was offline (its node cannot discover codex sessions: executable not found)',
+                      expired['detail'])
+        with closing(sqlite3.connect(self.path)) as db:
+            db.row_factory = sqlite3.Row
+            nest = {n['node']: n for n in node_history.summaries(db, time.time(), include_uptime=False)}
+        # Unknown codes are generic and invalid provider names are dropped.
+        self.assertEqual(nest['laptop']['discovery_errors'],
+                         {'claude': 'discovery unavailable', 'codex': 'executable not found'})
+        self.assertEqual(nest['server']['discovery_errors'], {})
+        # A clean publish clears them; the warning goes back to plain offline.
+        self.hub.call('laptop', 'publish', {'sessions': [], 'errors': {}})
+        self.assertEqual(self.send(ttl=60)['warning'].split(';')[0], 'Recipient is offline')
+
+    def test_existing_database_gains_discovery_errors_column(self):
+        self.hub.close()
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute('ALTER TABLE node_health DROP COLUMN discovery_errors')
+            db.commit()
+        self.hub = Hub(self.path)
+        self.hub.call('laptop', 'publish', {'sessions': [self.b], 'errors': {'claude': 'executable not found'}})
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT discovery_errors FROM node_health WHERE node='laptop'").fetchone()[0],
+                             '{"claude": "executable not found"}')
+
     def test_expiry_records_recipient_state_and_last_hold(self):
         waiting = self.send(ttl=1)
         self.hub.call('laptop', 'publish', {'sessions': [dict(self.b, status='waiting')]})

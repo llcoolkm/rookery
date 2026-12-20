@@ -27,6 +27,7 @@ import sys
 import tempfile
 import time
 
+from .common import find_executable
 from .core import Error
 
 PLUGIN = "rookery"
@@ -356,9 +357,7 @@ def _matches(entry, command, args, *, lossless):
 
 
 def plan_cli(provider, state):
-    exe = shutil.which(provider)
-    if not exe:
-        raise Error(f"{provider} CLI not found on PATH")
+    exe = find_executable(provider)
     rookery = rookery_command()
     args = ["--state-dir", str(state), "mcp", "--provider", provider]
     if provider == "claude":

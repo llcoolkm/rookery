@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import tempfile
 import urllib.parse
 import urllib.request
@@ -18,6 +19,33 @@ PROVIDER = re.compile(r"[a-z][a-z0-9_-]{0,31}\Z")
 
 class RemoteError(Error):
     """A definite rejection, rather than an unknown network outcome."""
+
+
+class ExecutableNotFound(Error):
+    """A provider CLI is missing from PATH and the usual per-user locations."""
+
+    code = "executable not found"
+
+
+# Provider CLIs commonly install per user. A helper started without these on
+# PATH (another service environment, a non-login shell) must still find them.
+USER_BIN_DIRS = (".local/bin", ".claude/local", ".npm-global/bin")
+
+
+def find_executable(name):
+    """Return the absolute path of a provider CLI: PATH first, then USER_BIN_DIRS."""
+    found = shutil.which(name)
+    if found:
+        return found
+    home = Path.home()
+    for directory in USER_BIN_DIRS:
+        candidate = shutil.which(name, path=str(home / directory))
+        if candidate:
+            return candidate
+    searched = ", ".join(f"~/{d}" for d in USER_BIN_DIRS)
+    raise ExecutableNotFound(
+        f"{name} executable not found on PATH ({os.environ.get('PATH', '')}) or in {searched}; "
+        f"add its directory to the helper's PATH, for example with `rookery service install --path`")
 
 
 def canonical_id(value):

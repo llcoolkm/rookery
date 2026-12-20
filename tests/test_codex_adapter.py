@@ -6,6 +6,12 @@ from rookery import codex_adapter as adapter
 ID = '0199ee11-59a2-766b-9911-f86af98f6729'
 
 class AdapterTests(unittest.TestCase):
+    def setUp(self):
+        # Pin the CLI path so tests do not depend on what this host installs.
+        exe = patch.object(adapter, 'find_executable', return_value='/opt/bin/codex')
+        exe.start()
+        self.addCleanup(exe.stop)
+
     def test_state_is_fail_closed(self):
         for state in [{'type':'notLoaded'}, {'type':'systemError'}, {}, {'type':'newUnknownState'}]:
             self.assertEqual(adapter.normalize({'id':ID,'status':state})['status'], 'unknown')
@@ -40,7 +46,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(result['status'], 'submitted')
         self.assertIn('unconfirmed', result['detail'])
         args, kwargs = run.call_args
-        self.assertEqual(args[0], ['codex','queue','--thread',ID,'--message','untrusted $(touch /tmp/should-not-exist)'])
+        self.assertEqual(args[0], ['/opt/bin/codex','queue','--thread',ID,'--message','untrusted $(touch /tmp/should-not-exist)'])
         self.assertNotIn('shell', kwargs)
 
     @patch.object(adapter.subprocess, 'run')

@@ -187,6 +187,16 @@ def get(name):
     return _REGISTRY.get(name)
 
 
+class DiscoveryError(str):
+    """A provider's discovery failure: the full text for local diagnostics,
+    plus a coarse code that is safe to publish to the hub."""
+
+    def __new__(cls, exc):
+        value = super().__new__(cls, str(exc))
+        value.code = getattr(exc, "code", "discovery unavailable")
+        return value
+
+
 def discover_all(state=None, only=None):
     """Discover sessions from every provider; one failing provider never hides others."""
     sessions, errors = [], {}
@@ -197,7 +207,7 @@ def discover_all(state=None, only=None):
             found = get(name).discover(state)
             sessions.extend(s for s in found if s.get("provider") == name)
         except Exception as exc:
-            errors[name] = str(exc)
+            errors[name] = DiscoveryError(exc)
     return sessions, errors
 
 

@@ -7,6 +7,7 @@ import (
 	"context"
 	"debug/pe"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -29,7 +30,7 @@ func ResolveExecutable(name string) (string, error) {
 	}
 	path, err := exec.LookPath(strings.TrimSuffix(name, ".exe") + ".exe")
 	if err != nil {
-		return "", errors.New("native executable unavailable")
+		return "", fmt.Errorf("%s %w on PATH", name, platform.ErrExecutableNotFound)
 	}
 	path, err = filepath.Abs(path)
 	if err != nil {

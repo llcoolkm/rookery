@@ -80,10 +80,14 @@ type row struct {
 
 func (a *Adapter) rows(ctx context.Context) ([]row, error) {
 	executable := a.options.Executable
+	var lookup error
 	if executable == "" {
 		if p, ok := a.host.Paths.(interface{ Executable(string) (string, error) }); ok {
-			executable, _ = p.Executable("claude")
+			executable, lookup = p.Executable("claude")
 		}
+	}
+	if errors.Is(lookup, platform.ErrExecutableNotFound) {
+		return nil, fmt.Errorf("%w: %w", errDiscovery, lookup)
 	}
 	if executable == "" || a.host.Exec == nil {
 		return nil, errDiscovery

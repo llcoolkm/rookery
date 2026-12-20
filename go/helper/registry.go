@@ -3,6 +3,7 @@ package helper
 
 import (
 	"context"
+	"errors"
 	"sort"
 
 	"github.com/llcoolkm/rookery/go/core"
@@ -49,6 +50,10 @@ func (r *Registry) Discover(ctx context.Context) ([]core.Session, map[string]str
 			continue
 		}
 		rows, err := r.Providers[name].Discover(ctx)
+		if errors.Is(err, platform.ErrExecutableNotFound) {
+			problems[name] = "executable not found"
+			continue
+		}
 		if err != nil {
 			problems[name] = "provider discovery unavailable"
 			continue

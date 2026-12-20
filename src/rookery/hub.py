@@ -249,6 +249,8 @@ class Hub:
                 db.execute("BEGIN IMMEDIATE")
                 node_history.startup(db, time.time())
                 db.execute("INSERT OR IGNORE INTO metadata VALUES ('legacy_request_deadline',?)", (str(time.time() + REQUEST_WINDOW),))
+                if "discovery_errors" not in {row["name"] for row in db.execute("PRAGMA table_info(node_health)")}:
+                    db.execute("ALTER TABLE node_health ADD COLUMN discovery_errors TEXT")
                 if "selector" not in {row["name"] for row in db.execute("PRAGMA table_info(messages)")}:
                     db.execute("ALTER TABLE messages ADD COLUMN selector TEXT")
                 # Keep old selectors usable for the transition release without
@@ -376,6 +378,9 @@ class Hub:
             # recipient's state at expiry and the last hold the helper reported.
             state = self._recipient_state(db, message["recipient"], now)
             detail = f"deadline passed before native submission; recipient was {state}"
+            problem = self._node_problem(db, message["recipient"], now)
+            if problem:
+                detail += f" ({problem})"
             if message.get("detail") and message["status"] == "pending":
                 detail += f"; last hold: {message['detail'][:512]}"
             message.update(status="expired", detail=detail, expired_while=state)
@@ -497,10 +502,26 @@ class Hub:
         warnings = [ALIAS_WARNING] if alias_used else []
         if not online and message["status"] not in TERMINAL:
             expiry = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(message["expires"]))
-            warnings.append(f"Recipient is offline; mail waits until {expiry}.")
+            problem = Hub._node_problem(db, message["recipient"], now)
+            reason = f" because {problem}" if problem else ""
+            warnings.append(f"Recipient is offline{reason}; mail waits until {expiry}.")
         if warnings:
             result["warning"] = " ".join(warnings)
         return result
+
+    @staticmethod
+    def _node_problem(db, key, now):
+        """Why an offline recipient may be missing: its node is up but reports
+        it cannot discover that provider's sessions."""
+        try:
+            node, provider = key.split("/", 1)[0], key.split("/", 1)[1].split(":", 1)[0]
+        except (AttributeError, IndexError):
+            return None
+        beat = db.execute("SELECT updated FROM nodes WHERE node=?", (node,)).fetchone()
+        if beat is None or not 0 <= now - beat[0] <= FRESH:
+            return None
+        code = node_history.discovery_errors(db, node).get(provider)
+        return f"its node cannot discover {provider} sessions: {code}" if code else None
 
     @staticmethod
     def _recipient_state(db, key, now):
