@@ -6,6 +6,12 @@ from rookery import codex_adapter as adapter
 ID = '0199ee11-59a2-766b-9911-f86af98f6729'
 
 class AdapterTests(unittest.TestCase):
+    def setUp(self):
+        # Pin the CLI path so tests do not depend on what this host installs.
+        exe = patch.object(adapter, 'find_executable', return_value='/opt/bin/codex')
+        exe.start()
+        self.addCleanup(exe.stop)
+
     def test_state_is_fail_closed(self):
         for state in [{'type':'notLoaded'}, {'type':'systemError'}, {}, {'type':'newUnknownState'}]:
             self.assertEqual(adapter.normalize({'id':ID,'status':state})['status'], 'unknown')
@@ -31,10 +37,9 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(adapter.submit({'id':ID}, 'payload')['status'], 'held')
         run.assert_not_called()
 
-    @patch.object(adapter, 'find_executable', return_value='/opt/bin/codex')
     @patch.object(adapter.subprocess, 'run')
     @patch.object(adapter, 'Proxy')
-    def test_submission_never_claims_receipt_and_no_shell(self, proxy, run, _exe):
+    def test_submission_never_claims_receipt_and_no_shell(self, proxy, run):
         proxy.return_value.__enter__.return_value.call.return_value = {'thread':{'id':ID,'status':{'type':'idle'},'canAcceptDirectInput':True}}
         run.return_value = subprocess.CompletedProcess([], 0)
         result = adapter.submit({'id':ID}, 'untrusted $(touch /tmp/should-not-exist)')
