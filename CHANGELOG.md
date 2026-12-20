@@ -4,6 +4,7 @@
 
 - The helper finds `claude` and `codex` in `~/.local/bin`, `~/.claude/local` and `~/.npm-global/bin` when they are not on its PATH. A missing CLI is no longer silent: the helper logs a `discovery` event when a provider error starts, changes or clears; the error names the executable and the PATH searched; Codex delivery holds with no submission attempted.
 - The hub keeps each node's discovery errors (`executable not found` or `discovery unavailable`) and shows them in the node summaries. A send to, or an expiry for, an offline session whose node reports such an error says why.
+- Go helper: the same lookup in ~/.local/bin, ~/.claude/local and ~/.npm-global/bin on Linux, `executable not found` published for a missing provider CLI, and a log line when a provider discovery error starts, changes or clears.
 
 ## 0.4.16
 

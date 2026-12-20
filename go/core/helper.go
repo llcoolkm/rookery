@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -179,6 +180,7 @@ func (h *Helper) Publish(ctx context.Context) error {
 	if h.Native.Discover != nil {
 		sessions, errs = h.Native.Discover(ctx)
 	}
+	logDiscoveryChanges(h.ProviderErrors, errs)
 	h.Sessions, h.ProviderErrors = sessions, maps.Clone(errs)
 	if len(sessions) > 128 {
 		return errors.New("provider discovery exceeds publish limit")
@@ -562,4 +564,31 @@ func logHeld(reason string) {
 		reason = "not_ready"
 	}
 	log.Printf("native delivery held reason=%s", reason)
+}
+
+// logDiscoveryChanges puts provider discovery failures in the service log;
+// otherwise they reach only health and the hub.
+func logDiscoveryChanges(previous, current map[string]string) {
+	names := map[string]bool{}
+	for name := range previous {
+		names[name] = true
+	}
+	for name := range current {
+		names[name] = true
+	}
+	sorted := make([]string, 0, len(names))
+	for name := range names {
+		sorted = append(sorted, name)
+	}
+	sort.Strings(sorted)
+	for _, name := range sorted {
+		before, had := previous[name]
+		after, has := current[name]
+		switch {
+		case has && (!had || before != after):
+			log.Printf("provider discovery failed provider=%s error=%q", name, after)
+		case had && !has:
+			log.Printf("provider discovery recovered provider=%s", name)
+		}
+	}
 }

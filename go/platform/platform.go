@@ -19,6 +19,10 @@ import (
 // its address, ownership, or process details to portable provider code.
 var ErrControlEndpointUnsafe = errors.New("unsafe control endpoint")
 
+// ErrExecutableNotFound reports a native executable absent from PATH and the
+// usual per-user install directories. The helper publishes it as a coarse code.
+var ErrExecutableNotFound = errors.New("executable not found")
+
 // ErrControlEndpointElevated identifies the fixed, redacted elevation refusal
 // within ErrControlEndpointUnsafe. It contains no principal or process details.
 var ErrControlEndpointElevated = fmt.Errorf("control_endpoint_elevated: %w", ErrControlEndpointUnsafe)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -101,6 +102,15 @@ func TestPollingValidation(t *testing.T) {
 		}
 	}
 }
+func TestRegistryPublishesExecutableNotFound(t *testing.T) {
+	h := host(t)
+	missing := fmt.Errorf("discovery: %w", platform.ErrExecutableNotFound)
+	r := &Registry{Host: h, Providers: map[string]provider.Provider{"claude": fakeProvider{name: "claude", err: missing}}}
+	if _, problems := r.Discover(context.Background()); problems["claude"] != "executable not found" {
+		t.Fatal(problems)
+	}
+}
+
 func TestRegistryIsolatesErrorsAndDuplicateIdentities(t *testing.T) {
 	h := host(t)
 	s := core.Session{Provider: "codex", ID: testID, PID: 42, Status: "idle"}

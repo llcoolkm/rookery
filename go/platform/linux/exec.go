@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -53,9 +54,9 @@ func (w outputWriter) Write(data []byte) (int, error) {
 // ResolveExecutable resolves a native binary once. The resulting absolute path
 // is carried by Spec; execution never invokes a shell or shell fallback.
 func ResolveExecutable(name string) (string, error) {
-	path, e := exec.LookPath(name)
+	path, e := lookPath(name)
 	if e != nil {
-		return "", errors.New("native executable unavailable")
+		return "", e
 	}
 	path, e = filepath.Abs(path)
 	if e != nil {
@@ -93,6 +94,28 @@ func ResolveExecutable(name string) (string, error) {
 		}
 	}
 	return "", errors.New("native executable unavailable")
+}
+
+// UserBinDirs are where provider CLIs commonly install per user. A helper
+// started without them on PATH must still find its providers.
+var UserBinDirs = []string{".local/bin", ".claude/local", ".npm-global/bin"}
+
+func lookPath(name string) (string, error) {
+	if path, err := exec.LookPath(name); err == nil {
+		return path, nil
+	}
+	if strings.ContainsAny(name, "/\x00") {
+		return "", platform.ErrExecutableNotFound
+	}
+	if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
+		for _, dir := range UserBinDirs {
+			candidate := filepath.Join(home, dir, name)
+			if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() && info.Mode()&0111 != 0 {
+				return candidate, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("%s %w on PATH or in ~/%s", name, platform.ErrExecutableNotFound, strings.Join(UserBinDirs, ", ~/"))
 }
 
 func nativeELF(path string) bool {
