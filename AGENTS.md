@@ -38,3 +38,24 @@ node --test tests/*.test.cjs
 # Go (changes under go/, src/, scripts/, pyproject.toml or uv.lock)
 (cd go && go vet ./... && go test ./... && go test -race ./... && GOOS=windows go build ./...)
 ```
+
+# Releasing
+
+Bump the version inside the feature PR, in one commit titled `Release X.Y.Z`:
+`pyproject.toml`, `uv.lock`, `README.md`, `deploy/kubernetes/deployment.yaml`,
+`docs/operations.md`, `go/core/types.go`, and rename the CHANGELOG
+`## Unreleased` heading to `## X.Y.Z`. `scripts/check_release.py` refuses a tag
+that differs from the `pyproject.toml` version.
+
+Merge with a merge commit, then push an annotated tag `vX.Y.Z` on the merge
+commit. The tag push starts `.github/workflows/release.yml`, which publishes the
+wheel, sdist, checksums and container image. Verify the published release, upload
+its verification receipt, link it from the release notes and close the milestone.
+
+Repository rulesets have no bypass list. One branch ruleset blocks branch
+creation, deletion and non-fast-forward pushes; one tag ruleset blocks tag
+creation; another blocks tag updates and deletion. To push a new PR branch, set
+the branch ruleset to disabled; to push a release tag, set the tag-creation
+ruleset to disabled. Push only that ref, then set the ruleset back to active at
+once, also when the push fails. Never disable the ruleset that blocks tag
+updates and deletion.
