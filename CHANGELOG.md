@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The warning on a send to an offline Antigravity session that was attached says that a prompt in that conversation reconnects it.
+
 ## 0.4.17
 
 - The helper finds `claude` and `codex` in `~/.local/bin`, `~/.claude/local` and `~/.npm-global/bin` when they are not on its PATH. A missing CLI is no longer silent: the helper logs a `discovery` event when a provider error starts, changes or clears; the error names the executable and the PATH searched; Codex delivery holds with no submission attempted.

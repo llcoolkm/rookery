@@ -146,6 +146,8 @@ MESSAGE contains `v:1,id,sender,recipient,body,kind,in_reply_to,ttl,
 requested_expires,created,expires,conversation,hops,status,received_by_host,updated`.
 Send and reply results also carry `recipient_state` (online/offline) and a
 `warning` when mail waits for an offline recipient, including its UTC expiry.
+For an Antigravity session that was attached, on a node that is up without a
+discovery error, the warning adds that a prompt in that conversation reconnects it.
 Root in_reply_to and absent requested expiry are null; root conversation equals
 id and hops is zero. Expiry is min(requested absolute expiry, now + TTL), or now
 + TTL when omitted; supplied expiry must be finite and in the future. Optional

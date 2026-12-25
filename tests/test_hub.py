@@ -648,6 +648,30 @@ class HubTests(unittest.TestCase):
         self.hub.call('laptop', 'publish', {'sessions': [], 'errors': {}})
         self.assertEqual(self.send(ttl=60)['warning'].split(';')[0], 'Recipient is offline')
 
+    def test_offline_agy_warning_says_how_to_reconnect(self):
+        hint = 'enter a prompt in that conversation'
+        agy = {'provider': 'agy', 'id': str(uuid.uuid4()), 'name': 'agy', 'status': 'unknown',
+               'pid': 77, 'delivery': 'attached'}
+        key = f"laptop/agy:{agy['id']}"
+        self.hub.call('laptop', 'publish', {'sessions': [self.b, agy]})
+        self.hub.call('laptop', 'enroll', {'target': key})
+        self.assertNotIn('warning', self.send(to=key))
+        self.hub.call('laptop', 'publish', {'sessions': []})
+        self.assertIn(hint, self.send(to=key)['warning'])
+        # Other providers, a reported discovery error and a silent node get no hint.
+        self.assertNotIn(hint, self.send()['warning'])
+        self.hub.call('laptop', 'publish', {'sessions': [], 'errors': {'agy': 'discovery unavailable'}})
+        self.assertNotIn(hint, self.send(to=key)['warning'])
+        self.hub.call('laptop', 'publish', {'sessions': []})
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("UPDATE nodes SET updated=0 WHERE node='laptop'")
+            db.commit()
+        self.assertNotIn(hint, self.send(to=key)['warning'])
+        # A polling session does not reconnect through the attach request.
+        self.hub.call('laptop', 'publish', {'sessions': [dict(agy, delivery='polling')]})
+        self.hub.call('laptop', 'publish', {'sessions': []})
+        self.assertNotIn(hint, self.send(to=key)['warning'])
+
     def test_existing_database_gains_discovery_errors_column(self):
         self.hub.close()
         with closing(sqlite3.connect(self.path)) as db:

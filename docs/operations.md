@@ -453,6 +453,10 @@ found dead. After `rookery detach` they stay quiet until the next explicit
 attach. When a resumed conversation is not attached, check
 `rookery attach agy --status` and run `rookery attach agy` by hand.
 
+Antigravity fires no hook when it starts or resumes, so after a restart the
+conversation stays offline until its first prompt. Mail waits meanwhile, and the
+send warning tells the sender that a prompt is needed.
+
 One `agy` process shows one top-level conversation at a time. When the hooks
 fire for a confirmed top-level conversation, an endpoint the same `agy` process
 still holds for another conversation is fenced and stopped. A submission already
