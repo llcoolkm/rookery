@@ -505,9 +505,23 @@ class Hub:
             problem = Hub._node_problem(db, message["recipient"], now)
             reason = f" because {problem}" if problem else ""
             warnings.append(f"Recipient is offline{reason}; mail waits until {expiry}.")
+            if not problem and Hub._awaits_attach(db, message["recipient"], now):
+                warnings.append("If Antigravity is still open there, enter a prompt in that conversation "
+                                "to have it reconnect.")
         if warnings:
             result["warning"] = " ".join(warnings)
         return result
+
+    @staticmethod
+    def _awaits_attach(db, key, now):
+        """True for an offline AGY session that was attached, on a node that is up.
+        AGY fires no hook when it restarts; its next prompt requests the attach."""
+        row = db.execute("""SELECT s.data,n.updated FROM sessions s JOIN nodes n ON n.node=s.node
+                            WHERE s.key=?""", (key,)).fetchone()
+        if row is None or not 0 <= now - row["updated"] <= FRESH:
+            return False
+        data = json.loads(row["data"])
+        return data.get("provider") == "agy" and data.get("delivery") == "attached"
 
     @staticmethod
     def _node_problem(db, key, now):
