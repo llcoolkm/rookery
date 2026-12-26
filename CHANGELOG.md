@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.18
 
 - The warning on a send to an offline Antigravity session that was attached says that a prompt in that conversation reconnects it.
 
